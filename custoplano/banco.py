@@ -25,7 +25,11 @@ CREATE TABLE IF NOT EXISTS usuarios (
     admin       INTEGER NOT NULL DEFAULT 0,    -- equipe Custo Plano: vê todas as obras e cadastra clientes
     obra_atual  INTEGER,                       -- última obra aberta (volta nela no próximo login)
     ultimo_login TEXT,
-    whatsapp    TEXT                           -- celular para pedir o relatório pelo WhatsApp (só dígitos, com 55)
+    whatsapp    TEXT,                          -- celular para pedir o relatório pelo WhatsApp (só dígitos, com 55)
+    totp_segredo TEXT,                         -- código de acesso de 6 dígitos: segredo cifrado (codigo_acesso.py)
+    totp_ativo  INTEGER NOT NULL DEFAULT 0,
+    totp_ultimo INTEGER NOT NULL DEFAULT 0,    -- último passo de 30 s usado (o mesmo código não vale duas vezes)
+    totp_recuperacao TEXT                      -- hashes dos códigos de recuperação que ainda valem (JSON)
 );
 -- Cada obra guarda os próprios dados; nas tabelas de dados, a coluna usuario_id é o id da obra
 -- (o nome ficou de quando cada login tinha uma obra só).
@@ -166,7 +170,9 @@ def _colunas_novas() -> None:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='usuarios'").fetchone():
             return
         tem = {r[1] for r in con.execute("PRAGMA table_info(usuarios)")}
-        for col, tipo in (("admin", "INTEGER NOT NULL DEFAULT 0"), ("obra_atual", "INTEGER"), ("ultimo_login", "TEXT"), ("whatsapp", "TEXT")):
+        for col, tipo in (("admin", "INTEGER NOT NULL DEFAULT 0"), ("obra_atual", "INTEGER"), ("ultimo_login", "TEXT"), ("whatsapp", "TEXT"),
+                         ("totp_segredo", "TEXT"), ("totp_ativo", "INTEGER NOT NULL DEFAULT 0"),
+                         ("totp_ultimo", "INTEGER NOT NULL DEFAULT 0"), ("totp_recuperacao", "TEXT")):
             if col not in tem:
                 con.execute(  # sql-seguro: coluna e tipo fixos no código
                     f"ALTER TABLE usuarios ADD COLUMN {col} {tipo}")
@@ -370,6 +376,43 @@ def usuario(uid: int):
         return con.execute("SELECT id, email, nome, admin, obra_atual FROM usuarios WHERE id = ?", (uid,)).fetchone()
 
 
+def codigo_estado(uid: int):
+    with conectar() as con:
+        return con.execute("SELECT totp_segredo, totp_ativo, totp_ultimo, totp_recuperacao FROM usuarios WHERE id = ?",
+                           (uid,)).fetchone()
+
+
+def ligar_codigo(uid: int, segredo_cifrado: str, passo: int, hashes: list[str]) -> None:
+    with conectar() as con:
+        con.execute("UPDATE usuarios SET totp_segredo = ?, totp_ativo = 1, totp_ultimo = ?, totp_recuperacao = ? WHERE id = ?",
+                    (segredo_cifrado, passo, json.dumps(hashes), uid))
+
+
+def usar_passo_codigo(uid: int, passo: int) -> bool:
+    """Grava o passo usado; falha se o mesmo código (ou um mais novo) já foi usado, para não valer duas vezes."""
+    with conectar() as con:
+        return con.execute("UPDATE usuarios SET totp_ultimo = ? WHERE id = ? AND totp_ultimo < ?",
+                           (passo, uid, passo)).rowcount == 1
+
+
+def usar_recuperacao(uid: int, h: str) -> int | None:
+    """Gasta um código de recuperação. Devolve quantos ainda restam, ou None se o código não vale."""
+    with conectar() as con:
+        r = con.execute("SELECT totp_recuperacao FROM usuarios WHERE id = ? AND totp_ativo = 1", (uid,)).fetchone()
+        lista = json.loads(r["totp_recuperacao"] or "[]") if r else []
+        if h not in lista:
+            return None
+        lista.remove(h)
+        con.execute("UPDATE usuarios SET totp_recuperacao = ? WHERE id = ?", (json.dumps(lista), uid))
+        return len(lista)
+
+
+def desligar_codigo(uid: int) -> None:
+    with conectar() as con:
+        con.execute("UPDATE usuarios SET totp_segredo = NULL, totp_ativo = 0, totp_ultimo = 0, totp_recuperacao = NULL WHERE id = ?",
+                    (uid,))
+
+
 def usuario_por_email(email: str):
     with conectar() as con:
         return con.execute("SELECT id, email, nome, admin FROM usuarios WHERE lower(email) = lower(?)", (email.strip(),)).fetchone()
@@ -520,7 +563,7 @@ def painel_admin() -> dict:
             "(SELECT COALESCE(SUM(LENGTH(f.dados)), 0) FROM fotos f WHERE f.usuario_id = o.id) AS bytes_fotos "
             "FROM obras o LEFT JOIN cronogramas c ON c.usuario_id = o.id ORDER BY o.empresa, o.nome")]
         usuarios_ = [dict(r) for r in con.execute(
-            "SELECT id, email, nome, admin, criado_em, ultimo_login, whatsapp FROM usuarios ORDER BY admin DESC, email")]
+            "SELECT id, email, nome, admin, criado_em, ultimo_login, whatsapp, totp_ativo AS codigo FROM usuarios ORDER BY admin DESC, email")]
         acessos_ = con.execute("SELECT usuario_id, obra_id, papel FROM acessos").fetchall()
     por_u: dict = {}
     for a in acessos_:

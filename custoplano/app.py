@@ -28,6 +28,7 @@ import click
 from flask import Flask, Response, abort, jsonify, request, send_from_directory, session
 
 import banco
+import codigo_acesso as ca
 import copia_drive
 import correio
 from cronograma import ErroCronograma, Projeto, enxugar_xml, ler_arquivo, nome_base
@@ -544,8 +545,169 @@ def login():
         TENTATIVAS.setdefault(chave_email, []).append(agora_s)
         return erro("E-mail ou senha incorretos.", 401)
     TENTATIVAS.pop(chave, None)
-    abrir_sessao(u["id"])
+    return entrar_ou_pedir_codigo(u["id"])
+
+
+# ------------------------------------------------- código de acesso (dois passos)
+CODIGO_MIN = 10  # minutos para digitar o código depois da senha
+
+
+def codigo_obrigatorio(u) -> bool:
+    """Equipe Custo Plano entra sempre com código. CP_CODIGO_EQUIPE=0 no Render deixa a equipe entrar só com a
+    senha, mesmo com código ligado (só para emergência, por exemplo celular perdido sem os códigos de recuperação).
+    Se CP_SECRET for trocado, os segredos ficam ilegíveis: a pessoa entra com um código de recuperação e cadastra
+    o celular de novo (sem código de recuperação: zerar pela administração ou CP_CODIGO_EQUIPE=0)."""
+    return bool(u and u["admin"]) and os.environ.get("CP_CODIGO_EQUIPE", "1") != "0"
+
+
+def _dados_novo_codigo(segredo: str, email: str) -> dict:
+    end = ca.endereco(segredo, email)
+    return dict(chave=ca.chave_legivel(segredo), endereco=end, qr=ca.qr(end))
+
+
+def entrar_ou_pedir_codigo(uid: int):
+    """Depois da senha certa: quem tem código ligado digita o código; a equipe sem código configura agora;
+    os outros entram direto."""
+    u, est = banco.usuario(uid), banco.codigo_estado(uid)
+    if u["email"].lower() == DEMO_EMAIL:
+        abrir_sessao(uid)
+        return jsonify(conta())
+    pre = dict(uid=uid, pv=banco.versao_senha(uid), t=dt.datetime.now().timestamp())
+    if est and est["totp_ativo"]:
+        if u["admin"] and os.environ.get("CP_CODIGO_EQUIPE", "1") == "0":
+            print(f"ALERTA-LOGIN: entrada da equipe sem código (CP_CODIGO_EQUIPE=0) para {_mascara(u['email'].lower())}.", flush=True)
+            abrir_sessao(uid)
+            return jsonify(conta())
+        session.clear()
+        session["pre"] = dict(pre, modo="pedir")
+        if not ca.decifrar(est["totp_segredo"] or "", app.secret_key):
+            return jsonify(codigo="pedir", recadastrar=True)
+        return jsonify(codigo="pedir")
+    if codigo_obrigatorio(u):
+        seg = ca.novo_segredo()
+        session.clear()
+        session["pre"] = dict(pre, modo="configurar", seg=ca.cifrar(seg, app.secret_key))
+        return jsonify(codigo="configurar", **_dados_novo_codigo(seg, u["email"]))
+    abrir_sessao(uid)
     return jsonify(conta())
+
+
+def _conferir_codigo(uid: int, codigo: str) -> str | None:
+    """Confere o código do aplicativo (ou um de recuperação) de quem já tem código ligado.
+    Devolve 'app', 'recuperacao' ou None."""
+    est = banco.codigo_estado(uid)
+    if not (est and est["totp_ativo"]):
+        return None
+    seg = ca.decifrar(est["totp_segredo"] or "", app.secret_key)
+    p = ca.conferir(seg, codigo, est["totp_ultimo"]) if seg else None
+    if p is not None and banco.usar_passo_codigo(uid, p):
+        return "app"
+    if ca.parece_recuperacao(codigo):
+        restam = banco.usar_recuperacao(uid, ca.hash_recuperacao(codigo))
+        if restam is not None:
+            u = banco.usuario(uid)
+            print(f"ALERTA-LOGIN: código de recuperação usado por {_mascara(u['email'].lower())}; restam {restam}.", flush=True)
+            return "recuperacao"
+    return None
+
+
+@app.post("/api/login/codigo")
+def login_codigo():
+    pre = session.get("pre")
+    if not pre or dt.datetime.now().timestamp() - pre.get("t", 0) > CODIGO_MIN * 60 \
+            or banco.versao_senha(pre.get("uid")) != pre.get("pv"):
+        session.clear()
+        return erro("O tempo para digitar o código acabou. Entre de novo com e-mail e senha.", 400)
+    uid, codigo = int(pre["uid"]), str((request.get_json(silent=True) or {}).get("codigo") or "").strip()[:40]
+    u = banco.usuario(uid)
+    chave = f"codigo|{uid}"
+    if _bloqueado(chave):
+        print(f"ALERTA-LOGIN: bloqueio por tentativas de código para {_mascara(u['email'].lower())} (IP {_ip()}).", flush=True)
+        return erro("Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
+    if pre.get("modo") == "configurar":
+        seg = ca.decifrar(pre.get("seg") or "", app.secret_key)
+        p = ca.conferir(seg, codigo) if seg else None
+        if p is None:
+            TENTATIVAS.setdefault(chave, []).append(dt.datetime.now().timestamp())
+            return erro("Código incorreto. Confira se o aplicativo mostra a conta Custo Plano e digite os 6 números atuais.")
+        rec = ca.codigos_recuperacao()
+        banco.ligar_codigo(uid, ca.cifrar(seg, app.secret_key), p, [ca.hash_recuperacao(c) for c in rec])
+        print(f"ALERTA-LOGIN: código de acesso ligado para {_mascara(u['email'].lower())}.", flush=True)
+        TENTATIVAS.pop(chave, None)
+        abrir_sessao(uid)
+        return jsonify(dict(conta(), recuperacao=rec))
+    tipo = _conferir_codigo(uid, codigo)
+    if not tipo:
+        TENTATIVAS.setdefault(chave, []).append(dt.datetime.now().timestamp())
+        return erro("Código incorreto ou vencido. Confira o aplicativo e tente de novo.")
+    TENTATIVAS.pop(chave, None)
+    est = banco.codigo_estado(uid)
+    if not ca.decifrar(est["totp_segredo"] or "", app.secret_key):
+        # a chave do servidor mudou (troca de CP_SECRET): o código de recuperação provou quem é; cadastra o celular de novo
+        seg = ca.novo_segredo()
+        session["pre"] = dict(pre, t=dt.datetime.now().timestamp(), modo="configurar", seg=ca.cifrar(seg, app.secret_key))
+        return jsonify(codigo="configurar", **_dados_novo_codigo(seg, u["email"]))
+    abrir_sessao(uid)
+    return jsonify(conta())
+
+
+@app.get("/api/conta/codigo")
+@so_logado
+def conta_codigo():
+    u, est = banco.usuario(session["uid"]), banco.codigo_estado(session["uid"])
+    restam = len(json.loads(est["totp_recuperacao"] or "[]")) if est and est["totp_ativo"] else 0
+    return jsonify(ativo=bool(est and est["totp_ativo"]), obrigatorio=codigo_obrigatorio(u), recuperacao_restantes=restam)
+
+
+@app.post("/api/conta/codigo/iniciar")
+@so_logado
+@sem_demo
+def conta_codigo_iniciar():
+    u = banco.usuario(session["uid"])
+    seg = ca.novo_segredo()
+    session["novo_seg"] = ca.cifrar(seg, app.secret_key)
+    return jsonify(_dados_novo_codigo(seg, u["email"]))
+
+
+@app.post("/api/conta/codigo/ligar")
+@so_logado
+@sem_demo
+def conta_codigo_ligar():
+    uid = session["uid"]
+    seg = ca.decifrar(session.get("novo_seg") or "", app.secret_key)
+    if not seg:
+        return erro("Comece de novo: toque em Ligar o código de acesso.")
+    chave = f"codigo|{uid}"
+    if _bloqueado(chave):
+        return erro("Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
+    p = ca.conferir(seg, (request.get_json(silent=True) or {}).get("codigo"))
+    if p is None:
+        TENTATIVAS.setdefault(chave, []).append(dt.datetime.now().timestamp())
+        return erro("Código incorreto. Confira se o aplicativo mostra a conta Custo Plano e digite os 6 números atuais.")
+    rec = ca.codigos_recuperacao()
+    banco.ligar_codigo(uid, ca.cifrar(seg, app.secret_key), p, [ca.hash_recuperacao(c) for c in rec])
+    session.pop("novo_seg", None)
+    print(f"ALERTA-LOGIN: código de acesso ligado para {_mascara(banco.usuario(uid)['email'].lower())}.", flush=True)
+    return jsonify(ok=True, recuperacao=rec)
+
+
+@app.post("/api/conta/codigo/desligar")
+@so_logado
+@sem_demo
+def conta_codigo_desligar():
+    uid = session["uid"]
+    u = banco.usuario(uid)
+    if codigo_obrigatorio(u):
+        return erro("Para a equipe Custo Plano o código de acesso é obrigatório.", 403)
+    chave = f"codigo|{uid}"
+    if _bloqueado(chave):
+        return erro("Muitas tentativas. Aguarde 15 minutos e tente de novo.", 429)
+    if not _conferir_codigo(uid, str((request.get_json(silent=True) or {}).get("codigo") or "")):
+        TENTATIVAS.setdefault(chave, []).append(dt.datetime.now().timestamp())
+        return erro("Código incorreto ou vencido. Para desligar, digite o código atual do aplicativo.")
+    banco.desligar_codigo(uid)
+    print(f"ALERTA-LOGIN: código de acesso desligado por {_mascara(u['email'].lower())}.", flush=True)
+    return jsonify(ok=True)
 
 
 def abrir_sessao(uid: int) -> None:
@@ -573,8 +735,9 @@ def conta() -> dict:
     u = banco.usuario(session["uid"])
     obras = banco.obras_do_usuario(u["id"])
     atual = next((o for o in obras if o["id"] == _obra_da_sessao()), None)
+    est = banco.codigo_estado(u["id"])
     return dict(email=u["email"], nome=u["nome"], admin=bool(u["admin"]), obra=atual, obras=obras,
-                senha_email=bool(smtp_configurado()))
+                senha_email=bool(smtp_configurado()), codigo=bool(est and est["totp_ativo"]))
 
 
 @app.post("/api/logout")
@@ -633,8 +796,7 @@ def definir_senha():
     if not uid:
         TENTATIVAS.setdefault(chave, []).append(dt.datetime.now().timestamp())
         return erro("Este link já foi usado ou venceu. Peça um link novo à Custo Plano.", 400)
-    abrir_sessao(uid)
-    return jsonify(conta())
+    return entrar_ou_pedir_codigo(uid)
 
 
 @app.post("/api/senha/trocar")
@@ -814,6 +976,22 @@ def admin_link_senha():
         return erro("Usuário não encontrado.", 404)
     link = f"{endereco_site()}/#senha={banco.criar_link_senha(u['id'], 24 * 7)}"
     return jsonify(link=link, email=u["email"], enviado=_mandar_link(u["email"], u["nome"] or "", link, novo=False))
+
+
+@app.post("/api/admin/usuario/codigo/zerar")
+@so_admin
+@sem_demo
+def admin_usuario_codigo_zerar():
+    """Pessoa perdeu o celular e os códigos de recuperação: desliga o código dela. A equipe configura de novo
+    no próximo login; o cliente entra só com a senha e pode ligar de novo."""
+    u = banco.usuario(int((request.get_json(silent=True) or {}).get("id") or 0))
+    if not u:
+        return erro("Usuário não encontrado.", 404)
+    if u["id"] == session["uid"]:
+        return erro("Para o seu próprio código, use um código de recuperação.", 403)
+    banco.desligar_codigo(u["id"])
+    print(f"ALERTA-LOGIN: código de acesso de {_mascara(u['email'].lower())} zerado pela equipe.", flush=True)
+    return jsonify(ok=True)
 
 
 @app.post("/api/admin/usuario/remover")

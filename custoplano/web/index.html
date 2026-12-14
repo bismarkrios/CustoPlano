@@ -1135,6 +1135,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
   .sanf-btn svg{transition:transform .15s}
   .sanf.aberta .sanf-btn svg{transform:rotate(180deg)}
 }
+.cd-qr{display:block;margin:12px 0;border:1px solid var(--line);border-radius:6px;background:#fff}.cd-chave{font-variant-numeric:tabular-nums;letter-spacing:.04em}.cd-lista{columns:2;font-variant-numeric:tabular-nums;font-weight:600;letter-spacing:.04em;padding-left:22px;margin:12px 0}.cd p{margin:0 0 10px}.cd-dica{font-size:13px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -1525,6 +1526,25 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
           <p class="note" id="lg-msg" role="status" hidden></p>
           <button class="btn btn-primary btn-block lg-entrar" type="submit" id="lg-entrar"><span class="roda" aria-hidden="true"></span><span id="lg-entrar-t">Entrar</span></button>
         </form>
+        <form id="codigoForm" class="cd" novalidate hidden>
+          <div id="cd-config" hidden>
+            <p>A conta da equipe agora pede também um código do celular. Abra o Microsoft Authenticator (ou outro aplicativo autenticador), toque em <b>+</b> e leia o QR code.</p>
+            <img id="cd-qr" class="cd-qr" alt="QR code para o aplicativo autenticador" width="185" height="185" hidden>
+            <p class="cd-chave-t">Sem câmera? Escolha "inserir código manualmente" e digite a chave: <b id="cd-chave" class="cd-chave"></b></p>
+            <p><a id="cd-link" href="#">Abrir direto no aplicativo deste celular</a></p>
+          </div>
+          <p id="cd-pedir" hidden>Digite o código de 6 números que aparece no seu aplicativo autenticador, na conta Custo Plano.</p>
+          <div class="field"><label for="cd-codigo">Código</label><input id="cd-codigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></div>
+          <p class="cd-dica" id="cd-dica-rec" hidden>Sem o celular? Digite um dos seus códigos de recuperação (ex.: abcd-efgh).</p>
+          <p class="note" id="cd-msg" role="status" hidden></p>
+          <button class="btn btn-primary btn-block" type="submit" id="cd-ok">Confirmar</button>
+          <button class="linkbtn" type="button" id="cd-voltar">Voltar ao e-mail e senha</button>
+        </form>
+        <div id="cd-rec" class="cd" hidden>
+          <p><b>Guarde estes códigos de recuperação.</b> Cada um vale uma vez, para entrar se você perder o celular. Salve no seu gerenciador de senhas; eles não aparecem de novo.</p>
+          <ol id="cd-lista" class="cd-lista"></ol>
+          <button class="btn btn-primary btn-block" type="button" id="cd-guardei">Já guardei, continuar</button>
+        </div>
         <button class="linkbtn" type="button" id="lg-forgot">Esqueci minha senha</button>
         <div class="divider">ou</div>
         <button class="btn btn-ghost btn-block" type="button" id="lg-demo">Ver obra de demonstração</button>
@@ -1793,7 +1813,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     lembrarEmail(em.value.trim());
     if (API) {
       lgOcupado(true);
-      api('/api/login', { email: em.value.trim(), senha: pw.value }).then(function (r) { lgOcupado(false); pw.value = ''; CONTA = r; enter(r.email); }, function (err) { lgOcupado(false); lgErro(pw, err.message); });
+      api('/api/login', { email: em.value.trim(), senha: pw.value }).then(function (r) { lgOcupado(false); pw.value = ''; aposLogin(r); }, function (err) { lgOcupado(false); lgErro(pw, err.message); });
       return;
     }
     enter(em.value.trim());
@@ -1840,12 +1860,72 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
   function lembrarEmail(v) { try { if (document.getElementById('lg-lembrar').checked) localStorage.setItem('cp_email', v); else localStorage.removeItem('cp_email'); } catch (e) {} }
   function saudarLogin() {
     var em = document.getElementById('lg-email'), salvo = lerEmail();
+    cdPasso(false);
     document.getElementById('lg-saud').textContent = periodo();
     document.getElementById('lg-tit').textContent = salvo ? 'Que bom te ver de novo' : 'Entrar na sua obra';
     if (salvo && !em.value) { em.value = salvo; document.getElementById('lg-lembrar').checked = true; }
     var pw = document.getElementById('lg-senha'), ver = document.getElementById('lg-ver');
     pw.type = 'password'; ver.textContent = 'Mostrar'; ver.setAttribute('aria-pressed', 'false'); lgOcupado(false);
   }
+  // código de acesso (dois passos): a equipe sempre; o cliente se ligar
+  var CD_PARTES = ['loginForm', 'lg-forgot', 'lg-demo'];
+  function cdPasso(on) {
+    CD_PARTES.forEach(function (id) { var el = document.getElementById(id); if (el) el.hidden = on; });
+    Array.prototype.forEach.call(document.querySelectorAll('#login .divider'), function (el) { el.hidden = on; });
+    document.getElementById('codigoForm').hidden = !on;
+    if (!on) document.getElementById('cd-rec').hidden = true;
+  }
+  function aposLogin(r) {
+    if (r.codigo === 'pedir' || r.codigo === 'configurar') {
+      var cfg = r.codigo === 'configurar', m = document.getElementById('cd-msg'), qr = document.getElementById('cd-qr');
+      document.getElementById('cd-config').hidden = !cfg;
+      document.getElementById('cd-pedir').hidden = cfg;
+      document.getElementById('cd-dica-rec').hidden = cfg;
+      document.getElementById('cd-pedir').textContent = r.recadastrar
+        ? 'O código do celular precisa ser cadastrado de novo. Para confirmar que é você, digite um dos seus códigos de recuperação.'
+        : 'Digite o código de 6 números que aparece no seu aplicativo autenticador, na conta Custo Plano.';
+      document.getElementById('lg-tit').textContent = cfg ? 'Ligar o código de acesso' : 'Código de acesso';
+      if (cfg) {
+        document.getElementById('cd-chave').textContent = r.chave;
+        document.getElementById('cd-link').href = r.endereco;
+        if (r.qr) { qr.src = r.qr; qr.hidden = false; } else qr.hidden = true;
+      }
+      m.hidden = true; m.classList.remove('erro');
+      cdPasso(true);
+      var c = document.getElementById('cd-codigo'); c.value = ''; c.focus();
+      return;
+    }
+    if (r.recuperacao && r.recuperacao.length) { mostrarRecuperacao(r.recuperacao, function () { CONTA = r; enter(r.email); }); return; }
+    CONTA = r; enter(r.email);
+  }
+  function mostrarRecuperacao(lista, depois) {
+    var ol = document.getElementById('cd-lista');
+    ol.innerHTML = lista.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('');
+    document.getElementById('codigoForm').hidden = true;
+    document.getElementById('cd-rec').hidden = false;
+    document.getElementById('lg-tit').textContent = 'Códigos de recuperação';
+    document.getElementById('cd-guardei').onclick = function () {
+      document.getElementById('cd-rec').hidden = true; ol.innerHTML = ''; cdFim(); depois();
+    };
+  }
+  function cdFim() { cdPasso(false); document.getElementById('lg-tit').textContent = 'Entrar na sua obra'; }
+  document.getElementById('codigoForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var c = document.getElementById('cd-codigo'), m = document.getElementById('cd-msg'), bt = document.getElementById('cd-ok');
+    if (!c.value.trim()) { m.textContent = 'Falta o código.'; m.hidden = false; m.classList.add('erro'); c.focus(); return; }
+    if (bt.disabled) return;
+    bt.disabled = true; m.hidden = true;
+    api('/api/login/codigo', { codigo: c.value.trim() }).then(function (r) {
+      bt.disabled = false; c.value = '';
+      if (r.codigo === 'configurar') { aposLogin(r); return; }
+      if (r.recuperacao && r.recuperacao.length) { mostrarRecuperacao(r.recuperacao, function () { CONTA = r; enter(r.email); }); return; }
+      cdFim(); CONTA = r; enter(r.email);
+    }, function (err) {
+      bt.disabled = false; m.textContent = err.message; m.hidden = false; m.classList.add('erro'); c.focus();
+      if (/tempo para digitar/.test(err.message)) setTimeout(cdFim, 2500);
+    });
+  });
+  document.getElementById('cd-voltar').addEventListener('click', function () { api('/api/logout', {}).then(cdFim, cdFim); });
   function lgOcupado(on) {
     var bt = document.getElementById('lg-entrar');
     bt.setAttribute('aria-busy', on ? 'true' : 'false');
@@ -5107,7 +5187,10 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
       '<form id="trocaSenha" class="adm-form" style="margin-top:12px;width:100%" novalidate>' +
       '<div class="field"><label for="ts-atual">Senha atual</label><input id="ts-atual" type="password" autocomplete="current-password" required></div>' +
       '<div class="field"><label for="ts-nova">Senha nova (mínimo 8)</label><input id="ts-nova" type="password" autocomplete="new-password" minlength="8" required></div>' +
-      '<button class="btn btn-primary" type="submit">Salvar</button><p class="note" id="ts-msg" role="status" hidden></p></form></details>';
+      '<button class="btn btn-primary" type="submit">Salvar</button><p class="note" id="ts-msg" role="status" hidden></p></form></details>' +
+      '<details class="hub-adm" id="contaCodigo"><summary class="linkbtn" style="cursor:pointer">Código de acesso do celular</summary><div id="cc-corpo" class="cd" style="margin-top:12px"></div></details>';
+    var cc = document.getElementById('contaCodigo');
+    if (cc) cc.addEventListener('toggle', function () { if (cc.open) contaCodigo(); });
     var f = document.getElementById('trocaSenha');
     if (f) f.addEventListener('submit', function (e) {
       e.preventDefault();
@@ -5116,6 +5199,47 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
         m.textContent = 'Senha trocada. Nos outros aparelhos será preciso entrar de novo.'; f.reset();
       }, function (err) { m.textContent = err.message; });
     });
+  }
+
+  function contaCodigo() {
+    var b = document.getElementById('cc-corpo');
+    b.innerHTML = '<p>Carregando…</p>';
+    api('/api/conta/codigo').then(function (st) {
+      if (st.ativo) {
+        b.innerHTML = '<p>Ligado. Ao entrar, o sistema pede o código de 6 números do seu aplicativo autenticador.' +
+          (st.recuperacao_restantes < 3 ? ' Restam ' + st.recuperacao_restantes + ' códigos de recuperação; se perder o celular, fale com a Custo Plano.' : '') + '</p>' +
+          (st.obrigatorio ? '<p class="cd-dica">Para a equipe Custo Plano o código é obrigatório.</p>' :
+            '<form id="cc-desl" class="adm-form" novalidate><div class="field"><label for="cc-dc">Para desligar, digite o código atual</label><input id="cc-dc" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12"></div>' +
+            '<button class="btn btn-ghost" type="submit">Desligar</button><p class="note" id="cc-msg" role="status" hidden></p></form>');
+        var fd = document.getElementById('cc-desl');
+        if (fd) fd.addEventListener('submit', function (e) {
+          e.preventDefault(); var m = document.getElementById('cc-msg'); m.hidden = false; m.textContent = 'Conferindo…';
+          api('/api/conta/codigo/desligar', { codigo: document.getElementById('cc-dc').value }).then(contaCodigo, function (err) { m.textContent = err.message; });
+        });
+        return;
+      }
+      b.innerHTML = '<p>Desligado. Com o código ligado, entrar na sua conta pede a senha e também um código de 6 números do celular. Fica mais difícil alguém entrar com a sua senha.</p>' +
+        '<button class="btn btn-primary" type="button" id="cc-ini">Ligar o código de acesso</button>';
+      document.getElementById('cc-ini').addEventListener('click', function () {
+        api('/api/conta/codigo/iniciar', {}).then(function (r) {
+          b.innerHTML = '<p>Abra o Microsoft Authenticator (ou outro aplicativo autenticador), toque em <b>+</b> e leia o QR code.</p>' +
+            (r.qr ? '<img class="cd-qr" src="' + esc(r.qr) + '" alt="QR code para o aplicativo autenticador" width="185" height="185">' : '') +
+            '<p>Sem câmera? Escolha "inserir código manualmente" e digite a chave: <b class="cd-chave">' + esc(r.chave) + '</b></p>' +
+            '<p><a href="' + esc(r.endereco) + '">Abrir direto no aplicativo deste celular</a></p>' +
+            '<form id="cc-lig" class="adm-form" novalidate><div class="field"><label for="cc-lc">Código de 6 números do aplicativo</label><input id="cc-lc" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></div>' +
+            '<button class="btn btn-primary" type="submit">Confirmar</button><p class="note" id="cc-msg" role="status" hidden></p></form>';
+          document.getElementById('cc-lig').addEventListener('submit', function (e) {
+            e.preventDefault(); var m = document.getElementById('cc-msg'); m.hidden = false; m.textContent = 'Conferindo…';
+            api('/api/conta/codigo/ligar', { codigo: document.getElementById('cc-lc').value }).then(function (x) {
+              b.innerHTML = '<p><b>Código ligado. Guarde estes códigos de recuperação.</b> Cada um vale uma vez, para entrar se você perder o celular. Eles não aparecem de novo.</p>' +
+                '<ol class="cd-lista">' + x.recuperacao.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ol>' +
+                '<button class="btn btn-primary" type="button" id="cc-ok">Já guardei</button>';
+              document.getElementById('cc-ok').addEventListener('click', contaCodigo);
+            }, function (err) { m.textContent = err.message; });
+          });
+        }, function (err) { b.innerHTML = '<p class="note">' + esc(err.message) + '</p>'; });
+      });
+    }, function (err) { b.innerHTML = '<p class="note">' + esc(err.message) + '</p>'; });
   }
 
   // link de criar/trocar senha: /#senha=CODIGO
@@ -5134,7 +5258,9 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     if (s1 !== s2) { m.textContent = 'As duas senhas não são iguais.'; return; }
     m.textContent = 'Salvando…';
     api('/api/senha/definir', { codigo: f.dataset.codigo, senha: s1 }).then(function (r) {
-      f.reset(); CONTA = r; history.replaceState(null, '', location.pathname + location.search + '#area'); enter(r.email);
+      f.reset(); history.replaceState(null, '', location.pathname + location.search + '#area');
+      if (r.codigo === 'pedir' || r.codigo === 'configurar') { show('login'); aposLogin(r); return; }
+      CONTA = r; enter(r.email);
     }, function (err) { m.textContent = err.message; });
   });
 
@@ -5249,8 +5375,9 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
         }).join('') : '<span class="chip c-muted">nenhuma obra</span>') + '</div>' +
           (demo || !d.obras.length ? '' : '<div class="adm-acoes" style="margin-top:8px"><select aria-label="Obra" data-sel="obra:' + u.id + '">' + optObras + '</select><select aria-label="Acesso" data-sel="papel:' + u.id + '">' + optPapel + '</select>' +
             '<button class="btn btn-ghost btn-sm" type="button" data-adm="liberar:' + u.id + '">' + aico('liberar') + 'Liberar</button></div>');
-        return '<tr><td><b>' + esc(u.nome || u.email) + '</b><small>' + esc(u.email) + '</small>' + (u.whatsapp ? '<small>WhatsApp ' + esc(zapFmt(u.whatsapp)) + '</small>' : '') + '</td><td>' + obras + '</td><td>' + dataHora(u.ultimo_login) + '</td>' +
+        return '<tr><td><b>' + esc(u.nome || u.email) + '</b><small>' + esc(u.email) + '</small>' + (u.whatsapp ? '<small>WhatsApp ' + esc(zapFmt(u.whatsapp)) + '</small>' : '') + (u.codigo ? '<small>Código do celular ligado</small>' : '') + '</td><td>' + obras + '</td><td>' + dataHora(u.ultimo_login) + '</td>' +
           '<td><div class="adm-acoes">' + (demo ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-adm="link:' + u.id + '">' + aico('link') + 'Link de senha</button><button class="btn btn-ghost btn-sm" type="button" data-adm="zap:' + u.id + '">' + aico('zap') + 'WhatsApp</button>') +
+          (demo || !u.codigo || u.id === d.eu ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-adm="zerarcod:' + u.id + '">Zerar código</button>') +
           (demo || u.admin || u.id === d.eu ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-adm="remover:' + u.id + '">' + aico('remover') + 'Remover</button>') + '</div></td></tr>';
       }).join('') + '</tbody></table></div></section>';
     // cópias
@@ -5494,6 +5621,10 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
       var nz = prompt('Celular com DDD desta pessoa. Por esse número ela pede o relatório da obra pelo WhatsApp da Custo Plano. Deixe em branco para tirar.', pu.whatsapp ? zapFmt(pu.whatsapp) : '');
       if (nz === null) return;
       api('/api/admin/whatsapp', { usuario_id: id, numero: nz }).then(carregarAdm, function (err) { alert(err.message); }); return;
+    }
+    if (a[0] === 'zerarcod') {
+      if (!confirm('Zerar o código do celular desta pessoa? Use só se ela perdeu o celular e os códigos de recuperação. Equipe: configura de novo no próximo login.')) return;
+      api('/api/admin/usuario/codigo/zerar', { id: id }).then(carregarAdm, function (err) { alert(err.message); }); return;
     }
     if (a[0] === 'remover') {
       if (!confirm('Remover este acesso? A pessoa não entra mais no sistema. Os dados das obras continuam.')) return;

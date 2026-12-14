@@ -11,3 +11,5 @@ mpxj>=13.0
 google-auth>=2.30
 cryptography>=43
 requests>=2.32
+# QR code do código de acesso de 6 dígitos (login da equipe):
+segno>=1.6

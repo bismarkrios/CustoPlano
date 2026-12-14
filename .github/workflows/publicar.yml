@@ -21,6 +21,10 @@ concurrency:
 jobs:
   testar:
     runs-on: ubuntu-latest
+    # Os testes antigos entram como equipe só com a senha; o teste do código de acesso liga a exigência sozinho.
+    # No servidor a variável não existe, e o código da equipe é obrigatório.
+    env:
+      CP_CODIGO_EQUIPE: "0"
     defaults:
       run:
         working-directory: custoplano
@@ -32,10 +36,10 @@ jobs:
           python-version: "3.12"
 
       - name: Instalar dependências
-        run: pip install flask openpyxl reportlab cryptography
+        run: pip install flask openpyxl reportlab cryptography segno
 
       - name: Verificar sintaxe
-        run: python -m py_compile app.py banco.py cronograma.py correio.py whatsapp.py
+        run: python -m py_compile app.py banco.py cronograma.py correio.py whatsapp.py codigo_acesso.py
 
       - name: Garantir que nenhuma chave de API está no site (frontend)
         run: |
@@ -136,6 +140,13 @@ jobs:
           CP_SECRET: teste
           CP_COPIAS_AUTO: "0"
         run: mkdir -p "$RUNNER_TEMP/custos-meses" && python teste_custos_mes_a_mes.py
+
+      - name: Testar o código de acesso de 6 dígitos (obrigatório para a equipe)
+        env:
+          CP_BANCO: ${{ runner.temp }}/codigo-acesso/teste.db
+          CP_SECRET: teste
+          CP_COPIAS_AUTO: "0"
+        run: mkdir -p "$RUNNER_TEMP/codigo-acesso" && python teste_codigo_acesso.py
 
       - name: Testar obras e acessos (várias pessoas por obra, consulta, administração, links de senha)
         env:
