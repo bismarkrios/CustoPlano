@@ -481,7 +481,7 @@ ATUALIZADO_EM = {
     "/": "2026-11-25",
     "/manual": "2026-11-08",
     "/privacidade": "2026-11-08",
-    "/artigos": "2026-11-25",
+    "/artigos": "2026-12-16",
     "/artigos/obra-atrasada-ou-so-parece": "2026-11-25",
     "/artigos/ppc-planejamento-semanal": "2026-11-25",
     "/artigos/curva-s-como-ler": "2026-11-25",
