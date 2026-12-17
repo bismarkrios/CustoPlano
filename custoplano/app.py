@@ -1655,6 +1655,45 @@ def qualidade_foto(fid):
     return r
 
 
+# ------------------------------------------------- aviso de obra paralisada
+# Lei 14.133/2021, art. 115, § 6º: obra parada por mais de 1 mês pede aviso público (site oficial e placa),
+# com motivo, responsável e data prevista de reinício. O sistema aponta quando passa de 30 dias sem medição.
+@app.get("/api/paralisacao")
+@logado
+def paralisacao_ver():
+    dias, ultima = resumo.dias_sem_medicao(oid())
+    return jsonify(dias=dias, ultima=ultima, limite=resumo.DIAS_PARALISADA, **banco.paralisacao(oid()))
+
+
+@app.post("/api/paralisacao")
+@logado
+def paralisacao_salvar():
+    d = request.get_json(silent=True) or {}
+    motivo, resp, rein = (str(d.get(k) or "").strip() for k in ("motivo", "responsavel", "reinicio"))
+    if len(motivo) > 600 or len(resp) > 160:
+        return erro("Texto longo demais: motivo até 600 e responsável até 160 caracteres.")
+    if rein:
+        try:
+            dt.date.fromisoformat(rein)
+        except ValueError:
+            return erro("Data de reinício inválida.")
+    banco.salvar_paralisacao(oid(), motivo, resp, rein)
+    return paralisacao_ver()
+
+
+@app.get("/api/paralisacao.pdf")
+@logado
+def paralisacao_pdf():
+    import relatorio
+
+    o = banco.obra(oid())
+    dias, ultima = resumo.dias_sem_medicao(oid())
+    p = banco.paralisacao(oid())
+    pdf = relatorio.aviso_paralisacao_pdf(o["nome"] if o else "Obra", (o["empresa"] if o else "") or "", dias, ultima,
+                                          p["motivo"], p["responsavel"], p["reinicio"], dt.date.today().isoformat())
+    return download(pdf, f"aviso-obra-paralisada_{nome_base(o['nome'] if o else 'obra')}.pdf", "application/pdf")
+
+
 @app.get("/api/qualidade/inspecao/<int:iid>.pdf")
 @logado
 @servico("qualidade")

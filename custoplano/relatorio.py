@@ -1378,3 +1378,47 @@ def fvs_pdf(i: dict, pegar_foto, obra: str) -> bytes:
     H += [Spacer(1, 8), Paragraph(f"Custo Plano Consultoria · gerado em {dt.datetime.now():%d/%m/%Y %H:%M}", sm)]
     doc.build(H)
     return buf.getvalue()
+
+
+def aviso_paralisacao_pdf(obra: str, empresa: str, dias: int, ultima: str | None, motivo: str, responsavel: str,
+                          reinicio: str, hoje: str) -> bytes:
+    """Aviso público de obra paralisada (Lei 14.133/2021, art. 115, § 6º): texto para o site oficial e para a placa.
+    Campo não preenchido sai como "a preencher": nada é inventado."""
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    NAVY, LINE, GROUND, MUTED = colors.HexColor("#002455"), colors.HexColor("#B8C2CC"), colors.HexColor("#ECF0F1"), colors.HexColor("#555555")
+    st = lambda n, **k: ParagraphStyle(n, **{"fontName": "Helvetica", "fontSize": 11, "leading": 16, "textColor": NAVY, **k})  # noqa: E731
+    h1, t, tb, sm = st("h1", fontName="Helvetica-Bold", fontSize=18, leading=23), st("t"), st("tb", fontName="Helvetica-Bold"), \
+        st("sm", fontSize=8.5, leading=11, textColor=MUTED)
+    esc = lambda s: (s or "").replace("&", "&amp;").replace("<", "&lt;")  # noqa: E731
+    br = lambda s: f"{s[8:10]}/{s[5:7]}/{s[:4]}" if s else ""  # noqa: E731
+    falta = "<font color='#8E1616'>a preencher</font>"
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=30 * mm, rightMargin=20 * mm, topMargin=30 * mm, bottomMargin=20 * mm,
+                            title=f"Aviso de obra paralisada - {obra}", author="Custo Plano Consultoria")
+    W = doc.width
+    H = [Paragraph("AVISO DE OBRA PARALISADA", h1), Spacer(1, 6),
+         Paragraph("Em cumprimento ao art. 115, § 6º, da Lei nº 14.133/2021, informamos que a obra abaixo está paralisada.", t),
+         Spacer(1, 10)]
+    linhas = [
+        ("Obra", esc(obra)), ("Contratada", esc(empresa) or falta),
+        ("Última medição registrada", (br(ultima) + f" (há {dias} dias)") if ultima else falta),
+        ("Motivo da paralisação", esc(motivo) or falta), ("Responsável pela inexecução", esc(responsavel) or falta),
+        ("Data prevista para o reinício", br(reinicio) or falta),
+    ]
+    tab = Table([[Paragraph(f"<b>{a}</b>", t), Paragraph(b, t)] for a, b in linhas], colWidths=[58 * mm, W - 58 * mm])
+    tab.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.6, LINE), ("INNERGRID", (0, 0), (-1, -1), 0.4, LINE),
+                             ("BACKGROUND", (0, 0), (0, -1), GROUND), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                             ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    H += [tab, Spacer(1, 14),
+          Paragraph("Este aviso deve ser publicado no sítio eletrônico oficial do órgão e afixado em placa no local da obra, "
+                    "em local de fácil visualização pelos cidadãos.", t), Spacer(1, 18),
+          Paragraph(f"Documento gerado em {br(hoje)} pelo sistema de acompanhamento de obras Custo Plano. "
+                    "A data da última medição vem do sistema; motivo, responsável e data de reinício são informados pela "
+                    "equipe da obra e devem ser conferidos pelo órgão antes da publicação.", sm)]
+    doc.build(H)
+    return buf.getvalue()

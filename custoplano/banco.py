@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS avisos_medicao (
     obra_id     INTEGER PRIMARY KEY,
     enviado_em  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS paralisacoes (           -- aviso de obra paralisada (Lei 14.133, art. 115, § 6º)
+    obra_id        INTEGER PRIMARY KEY,
+    motivo         TEXT NOT NULL DEFAULT '',
+    responsavel    TEXT NOT NULL DEFAULT '',
+    reinicio       TEXT NOT NULL DEFAULT '',          -- data prevista de reinício (aaaa-mm-dd) ou vazio
+    atualizado_em  TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS links_senha (
     hash        TEXT PRIMARY KEY,                 -- sha256 do código do link (o código em si não fica guardado)
     usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -316,6 +323,21 @@ def emails_da_obra(obra_id: int) -> list[str]:
         return [r[0] for r in con.execute(
             "SELECT u.email FROM acessos a JOIN usuarios u ON u.id = a.usuario_id WHERE a.obra_id = ? AND a.papel = 'editor'"
             " AND u.admin = 0 AND lower(u.email) != 'demo@custoplano.com.br' ORDER BY u.email", (obra_id,))]
+
+
+def paralisacao(obra_id: int) -> dict:
+    with conectar() as con:
+        r = con.execute("SELECT motivo, responsavel, reinicio, atualizado_em FROM paralisacoes WHERE obra_id = ?",
+                        (obra_id,)).fetchone()
+        return dict(r) if r else {"motivo": "", "responsavel": "", "reinicio": "", "atualizado_em": None}
+
+
+def salvar_paralisacao(obra_id: int, motivo: str, responsavel: str, reinicio: str) -> None:
+    with conectar() as con:
+        con.execute("INSERT INTO paralisacoes (obra_id, motivo, responsavel, reinicio, atualizado_em) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(obra_id) DO UPDATE SET motivo=excluded.motivo, responsavel=excluded.responsavel, "
+                    "reinicio=excluded.reinicio, atualizado_em=excluded.atualizado_em",
+                    (obra_id, motivo, responsavel, reinicio, agora()))
 
 
 def ultimo_aviso_medicao(obra_id: int) -> str | None:

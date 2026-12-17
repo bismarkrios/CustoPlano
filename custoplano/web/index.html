@@ -612,6 +612,7 @@ html[data-theme="light"] #app{--ink:#002455;--accent:#002455;--muted:#4a5a72;--l
 .facts div{display:flex;flex-direction:column;gap:2px}
 .facts span{font-size:12px;color:var(--muted)}
 .facts b{font-size:14px;font-weight:600}
+.par-card{display:flex;flex-direction:column;gap:10px;border-left:4px solid var(--bad)}.par-card h2{font-size:17px;margin:0}.par-bts{display:flex;flex-wrap:wrap;gap:10px}
 .pn-alerta{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;border-left:4px solid var(--bad);background:var(--bad-bg);font-size:14px}.pn-alerta span{flex:1 1 260px}
 .notebox{font-size:13.5px;padding:10px 12px;border-radius:4px;background:var(--soft);border:1px solid var(--line)}
 .iconbtn{width:36px;height:36px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
@@ -2607,6 +2608,18 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
       P.statusSalvo = v.statusDate || null;  // data da última medição salva (a tela sempre abre no dia de hoje)
     } catch (e) { P = null; }
   }
+  // aviso de obra paralisada (Lei 14.133, art. 115, § 6º): dias sem medição e o texto preenchido pela equipe
+  function loadParl() { if (!API || S.parl === false) return; S.parl = false; api('/api/paralisacao').then(function (r) { S.parl = r; if (!app.hidden && S.screen === 'painel') render(); }).catch(function () { S.parl = null; }); }
+  function vParl() {
+    var r = S.parl; if (!r || r.dias <= r.limite) return '';
+    return '<section class="card par-card" aria-labelledby="parT"><h2 id="parT">Obra parada há mais de ' + r.limite + ' dias?</h2>' +
+      '<p class="kpi-s">A última medição é de ' + isoBr(r.ultima) + ' (' + r.dias + ' dias). Se a obra está de fato paralisada e é contrato público, a Lei 14.133/2021 (art. 115, § 6º) pede um aviso no site oficial do órgão e uma placa na obra, com o motivo, o responsável e a data prevista de reinício. Preencha e baixe o aviso pronto.</p>' +
+      '<label class="q-lab">Motivo da paralisação<textarea id="parMot" rows="2" maxlength="600">' + esc(r.motivo || '') + '</textarea></label>' +
+      '<div class="q-row2"><label class="q-lab">Responsável pela inexecução<input id="parResp" maxlength="160" value="' + esc(r.responsavel || '') + '"></label>' +
+      '<label class="q-lab">Data prevista de reinício<input id="parRein" type="date" value="' + esc(r.reinicio || '') + '"></label></div>' +
+      (S.parMsg ? '<p class="kpi-s" role="status">' + esc(S.parMsg) + '</p>' : '') +
+      '<div class="par-bts"><button type="button" class="btn btn-primary" data-a="parsalvar">Salvar</button><button type="button" class="btn" data-a="parpdf">Baixar o aviso em PDF</button></div></section>';
+  }
   function loadHist() { if (!API || !temBase()) return; api('/api/historico').then(function (h) { S.hist = h; if (!app.hidden) render(); }).catch(function () {}); }
   function loadPrj() {
     if (API) {
@@ -2940,6 +2953,8 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     var ss = P.statusSalvo, parada = ss == null ? 0 : Math.floor((hojeReal() - Date.UTC(new Date(ss).getUTCFullYear(), new Date(ss).getUTCMonth(), new Date(ss).getUTCDate())) / dia);
     var html = parada > 7 ? '<section class="card pn-alerta" role="alert"><span><b>Medição física parada há ' + parada + ' dias.</b> A última medição salva é de ' + fdate(ss) + '. Sem medição nova, o avanço, o PPC e o custo agregado ficam desatualizados.</span>' +
       '<button type="button" class="btn btn-primary btn-sm" data-a="nav:med">Atualizar a medição</button></section>' : '';
+    if (API && S.parl == null) loadParl();
+    html += vParl();
     // cabeçalho executivo
     html += '<section class="card pn-head">' +
       '<div><span class="kpi-t">Data de status</span><b>' + fdate(sd) + '</b></div>' +
@@ -4935,6 +4950,17 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     switch (a[0]) {
       case 'navmais': menuCel(!document.getElementById('side').classList.contains('aberto')); return;
       case 'navfecha': menuCel(false); return;
+      case 'parsalvar': {
+        var pv = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
+        var pd = { motivo: pv('parMot'), responsavel: pv('parResp'), reinicio: pv('parRein') };
+        if (S.parl) { S.parl.motivo = pd.motivo; S.parl.responsavel = pd.responsavel; S.parl.reinicio = pd.reinicio; }
+        S.parMsg = 'Salvando…'; render();
+        api('/api/paralisacao', pd)
+          .then(function (r) { S.parl = r; S.parMsg = 'Salvo. O PDF já sai com estes dados.'; render(); })
+          .catch(function (er) { S.parMsg = er.message; render(); });
+        return;
+      }
+      case 'parpdf': location.href = '/api/paralisacao.pdf'; return;
       case 'nav': menuCel(false); if (S.cu.mes && a[1] !== 'cus') { S.cu.mes = ''; CU = null; } S.screen = a[1]; S.med.uid = null; S.sel = null; S.prjMsg = ''; S.q.msg = ''; S.q.ncEdit = null; S.q.modEdit = null; if (a[1] === 'cus') { S.cu.msg = ''; loadCustos(); } if (a[1] === 'pa' || a[1] === 'painel') loadPlano(); if (a[1] === 'sup') { S.supR.msg = ''; loadSup(); } if (a[1] === 'painel') loadCustos(); render(); window.scrollTo(0, 0); return;
       case 'sel': S.sel = a[1]; break;
       case 'close': S.sel = null; break;
@@ -5144,7 +5170,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
 
   /* ---------- Conta: obras, administração e senhas ---------- */
   function limparObra() {
-    P = null; PA = null; CU = null; S.cu.mes = ''; Q = null; CPD = null; S.cpw = 0; S.q.form = null; S.sync = ''; S.hist = []; S.screen = 'painel'; S.sel = null;
+    P = null; PA = null; CU = null; S.cu.mes = ''; Q = null; CPD = null; S.cpw = 0; S.q.form = null; S.sync = ''; S.hist = []; S.parl = null; S.screen = 'painel'; S.sel = null;
     if (window.caches) caches.delete('cp-api').catch(function () {});
   }
   function trocarObra(id, depois) {

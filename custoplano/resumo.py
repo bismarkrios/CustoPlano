@@ -9,6 +9,7 @@ import qualidade
 
 MARCA = "RESUMO-ENGENHARIA"
 DIAS_MEDICAO = 7  # data de status mais antiga que isso = medição atrasada
+DIAS_PARALISADA = 30  # Lei 14.133, art. 115, § 6º: obra parada por mais de 1 mês pede aviso público
 
 
 def _br(d) -> str:
@@ -167,3 +168,18 @@ def registrar_no_log(hoje: dt.date | None = None, analise_custos=None, projeto_d
     hoje = hoje or dt.date.today()
     obras = resumo_obras(hoje, analise_custos, projeto_da_obra)
     print(f"{MARCA} {json.dumps({'data': hoje.isoformat(), 'obras': obras}, ensure_ascii=False)}", flush=True)
+
+
+def dias_sem_medicao(obra_id: int, hoje: dt.date | None = None) -> tuple[int, str | None]:
+    """(dias desde a última medição, data dela aaaa-mm-dd). Mesma regra do resumo: vale a mais antiga entre
+    a data de status do cronograma e a última medição fechada. Sem cronograma: (0, None)."""
+    hoje = hoje or dt.date.today()
+    with banco.conectar() as con:
+        c = con.execute("SELECT data_status FROM cronogramas WHERE usuario_id=?", (obra_id,)).fetchone()
+        m = con.execute("SELECT data_status FROM medicoes_fechadas WHERE usuario_id=? ORDER BY id DESC LIMIT 1",
+                        (obra_id,)).fetchone()
+    datas = [r["data_status"][:10] for r in (c, m) if r]
+    if not datas:
+        return 0, None
+    ultima = min(datas)
+    return max(0, (hoje - dt.date.fromisoformat(ultima)).days), ultima

@@ -148,6 +148,13 @@ jobs:
           CP_COPIAS_AUTO: "0"
         run: mkdir -p "$RUNNER_TEMP/codigo-acesso" && python teste_codigo_acesso.py
 
+      - name: Testar o aviso de obra paralisada (Lei 14.133, art. 115, § 6º)
+        env:
+          CP_BANCO: ${{ runner.temp }}/obra-parada/teste.db
+          CP_SECRET: teste
+          CP_COPIAS_AUTO: "0"
+        run: mkdir -p "$RUNNER_TEMP/obra-parada" && python teste_aviso_obra_parada.py
+
       - name: Testar obras e acessos (várias pessoas por obra, consulta, administração, links de senha)
         env:
           CP_BANCO: ${{ runner.temp }}/obras/teste.db
