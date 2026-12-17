@@ -2618,7 +2618,8 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
       '<div class="q-row2"><label class="q-lab">Responsável pela inexecução<input id="parResp" maxlength="160" value="' + esc(r.responsavel || '') + '"></label>' +
       '<label class="q-lab">Data prevista de reinício<input id="parRein" type="date" value="' + esc(r.reinicio || '') + '"></label></div>' +
       (S.parMsg ? '<p class="kpi-s" role="status">' + esc(S.parMsg) + '</p>' : '') +
-      '<div class="par-bts"><button type="button" class="btn btn-primary" data-a="parsalvar">Salvar</button><button type="button" class="btn" data-a="parpdf">Baixar o aviso em PDF</button></div></section>';
+      (r.publica ? '' : '<p class="kpi-s">Obra privada: este alerta aparece só para a equipe Custo Plano, e o PDF do aviso público só sai para obra marcada como pública na Administração.</p>') +
+      '<div class="par-bts"><button type="button" class="btn btn-primary" data-a="parsalvar">Salvar</button>' + (r.publica ? '<button type="button" class="btn" data-a="parpdf">Baixar o aviso em PDF</button>' : '') + '</div></section>';
   }
   function loadHist() { if (!API || !temBase()) return; api('/api/historico').then(function (h) { S.hist = h; if (!app.hidden) render(); }).catch(function () {}); }
   function loadPrj() {
@@ -5377,7 +5378,8 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
             var on = sv.indexOf(r[0]) >= 0;
             return '<button type="button" class="chip ' + (on ? 'c-ok' : 'c-muted') + '" aria-pressed="' + on + '" data-adm="serv:' + o.id + ':' + r[0] + '" title="' +
               (on ? 'Contratado. Clique para tirar.' : 'Não contratado. Clique para incluir.') + '">' + aico(r[0], 14) + r[1] + (on ? ' ✓' : '') + '</button>';
-          }).join('') + '</div></td>' +
+          }).join('') + '<button type="button" class="chip ' + (o.publica ? 'c-ok' : 'c-muted') + '" aria-pressed="' + !!o.publica + '" data-adm="publica:' + o.id + '" title="' +
+            (o.publica ? 'Obra pública (Lei 14.133): o cliente vê o alerta de paralisação e o PDF do aviso público fica liberado. Clique para tirar.' : 'Obra privada: o alerta de paralisação é só da equipe. Clique para marcar como pública.') + '">' + (o.publica ? 'Obra pública ✓' : 'Obra privada') + '</button></div></td>' +
           '<td>' + (o.cronograma ? esc(o.cronograma) + '<small>atualizado ' + dataHora(o.atualizado_em) + '</small>' : '<span class="chip c-muted">não importado</span>') + '</td>' +
           '<td class="num">' + o.usuarios + '</td><td class="num">' + mb(o.bytes_fotos) + '</td>' +
           '<td><div class="adm-acoes"><button class="btn btn-primary btn-sm" type="button" data-adm="abrir:' + o.id + '">' + aico('abrir') + 'Abrir</button>' +
@@ -5610,6 +5612,9 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
         alert('Pronto. O sistema voltou para a cópia ' + r.nome + ' (' + r.obras + ' obras). O banco de antes ficou guardado como ' + r.antes + '.\n\nA página vai recarregar; se pedir, entre de novo.');
         location.reload();
       }, function (err) { alert(err.message); b.disabled = false; b.textContent = 'Restaurar'; }); return;
+    }
+    if (a[0] === 'publica' && obra) {
+      api('/api/admin/obra/publica', { id: id, publica: !obra.publica }).then(function () { S.parl = null; carregarAdm(); }, function (err) { alert(err.message); }); return;
     }
     if (a[0] === 'serv' && obra) {
       var atuais = obra.servicos || [], liga = atuais.indexOf(a[2]) < 0;

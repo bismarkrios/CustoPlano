@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS obras (
     nome        TEXT NOT NULL,
     empresa     TEXT NOT NULL DEFAULT '',
     criado_em   TEXT NOT NULL,
-    servicos    TEXT NOT NULL DEFAULT 'planejamento,custos,qualidade'   -- serviços contratados, separados por vírgula
+    servicos    TEXT NOT NULL DEFAULT 'planejamento,custos,qualidade',  -- serviços contratados, separados por vírgula
+    publica     INTEGER NOT NULL DEFAULT 0   -- obra pública (Lei 14.133): só a Administração liga
 );
 CREATE TABLE IF NOT EXISTS acessos (
     usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -163,6 +164,8 @@ def iniciar() -> None:
             con.execute("ALTER TABLE obras ADD COLUMN servicos TEXT NOT NULL DEFAULT 'planejamento,custos,qualidade'")
         if "custos_mes_a_mes" not in cols:  # o cliente escolhe guardar uma cópia do Orçado x Realizado por mês
             con.execute("ALTER TABLE obras ADD COLUMN custos_mes_a_mes INTEGER NOT NULL DEFAULT 0")
+        if "publica" not in cols:  # CEO 17/12/2026: aviso de paralisação e PDF público só em obra marcada como pública
+            con.execute("ALTER TABLE obras ADD COLUMN publica INTEGER NOT NULL DEFAULT 0")
         # o cronograma de exemplo antigo tinha o nome de uma obra real; troca nas cópias já importadas
         con.execute(
             "UPDATE cronogramas SET xml = replace(replace(xml, 'Rubi – Obra teste', 'Residencial Exemplo – Torre A'), 'Rubi teste.xml', 'Obra de exemplo.xml') "
@@ -526,6 +529,18 @@ def papel_na_obra(uid: int, obra_id: int) -> str | None:
     return r["papel"] if r else None
 
 
+def obra_publica(obra_id: int) -> bool:
+    with conectar() as con:
+        r = con.execute("SELECT publica FROM obras WHERE id = ?", (obra_id,)).fetchone()
+    return bool(r and r["publica"])
+
+
+def definir_publica(obra_id: int, publica: bool) -> bool:
+    with conectar() as con:
+        con.execute("UPDATE obras SET publica = ? WHERE id = ?", (1 if publica else 0, obra_id))
+    return bool(publica)
+
+
 def obra(obra_id: int):
     with conectar() as con:
         return con.execute("SELECT * FROM obras WHERE id = ?", (obra_id,)).fetchone()
@@ -580,7 +595,7 @@ def painel_admin() -> dict:
     """Obras e usuários para a tela de administração."""
     with conectar() as con:
         obras_ = [dict(r) for r in con.execute(
-            "SELECT o.id, o.nome, o.empresa, o.criado_em, o.servicos, c.arquivo AS cronograma, c.atualizado_em AS atualizado_em, "
+            "SELECT o.id, o.nome, o.empresa, o.criado_em, o.servicos, o.publica, c.arquivo AS cronograma, c.atualizado_em AS atualizado_em, "
             "(SELECT COUNT(*) FROM acessos a WHERE a.obra_id = o.id) AS usuarios, "
             "(SELECT COALESCE(SUM(LENGTH(f.dados)), 0) FROM fotos f WHERE f.usuario_id = o.id) AS bytes_fotos "
             "FROM obras o LEFT JOIN cronogramas c ON c.usuario_id = o.id ORDER BY o.empresa, o.nome")]

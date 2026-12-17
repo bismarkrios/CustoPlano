@@ -1,4 +1,5 @@
 """Aviso de obra paralisada (Lei 14.133/2021, art. 115, § 6º): dias sem medição, texto da equipe e PDF.
+Obra privada: alerta só para a equipe, sem PDF. Obra pública (marcada na Administração): cliente vê e baixa o PDF.
 Rodar com:  CP_BANCO=/tmp/parada.db CP_SECRET=x CP_COPIAS_AUTO=0 CP_CODIGO_EQUIPE=0 python teste_aviso_obra_parada.py
 """
 import datetime as dt
@@ -41,9 +42,33 @@ ds = (hoje - dt.timedelta(days=45)).isoformat()
 banco.salvar_cronograma(obra, "obra.xml", "<Project/>", "duracao", ds, {})
 checar(resumo.dias_sem_medicao(obra) == (45, ds), f"dias errados: {resumo.dias_sem_medicao(obra)}")
 
+adm = banco.criar_usuario("adm@teste.com", "senha-forte-123", "Equipe")
+banco.tornar_admin(adm)
+ac = entrar("adm@teste.com")
+ac.post("/api/obra/abrir", json={"id": obra})
+
+# obra privada (padrão): o cliente não vê nada, a equipe vê; PDF público não sai para ninguém
+checar(not banco.obra_publica(obra), "obra nova devia nascer privada")
 c = entrar("eng@teste.com")
 r = c.get("/api/paralisacao").get_json()
-checar(r["dias"] == 45 and r["ultima"] == ds and r["limite"] == 30, f"GET errado: {r}")
+checar(r["dias"] == 0 and r["ultima"] is None and r["publica"] is False, f"obra privada mostrou alerta ao cliente: {r}")
+checar(c.post("/api/paralisacao", json={"motivo": "x"}).status_code == 403, "cliente gravou paralisação em obra privada")
+checar(c.get("/api/paralisacao.pdf").status_code == 403, "PDF público saiu de obra privada (cliente)")
+r = ac.get("/api/paralisacao").get_json()
+checar(r["dias"] == 45 and r["publica"] is False, f"equipe não viu o alerta da obra privada: {r}")
+checar(ac.post("/api/paralisacao", json={"motivo": "Interna"}).status_code == 200, "equipe não gravou em obra privada")
+checar(ac.get("/api/paralisacao.pdf").status_code == 403, "PDF público saiu de obra privada (equipe)")
+banco.salvar_paralisacao(obra, "", "", "")
+
+# só a equipe marca a obra como pública
+checar(c.post("/api/admin/obra/publica", json={"id": obra, "publica": True}).status_code == 403, "cliente marcou a obra como pública")
+checar(ac.post("/api/admin/obra/publica", json={"id": 99999, "publica": True}).status_code == 404, "marcou obra inexistente")
+r = ac.post("/api/admin/obra/publica", json={"id": obra, "publica": True})
+checar(r.status_code == 200 and r.get_json()["publica"] is True and banco.obra_publica(obra), "equipe não marcou como pública")
+checar(not banco.obra_publica(outra), "marcar uma obra mexeu na outra")
+
+r = c.get("/api/paralisacao").get_json()
+checar(r["dias"] == 45 and r["ultima"] == ds and r["limite"] == 30 and r["publica"] is True, f"GET errado: {r}")
 checar(r["motivo"] == "" and r["responsavel"] == "" and r["reinicio"] == "", "campos deviam vir vazios")
 
 # PDF sem dados preenchidos: sai com "a preencher", nada inventado
@@ -66,6 +91,11 @@ checar(lc.post("/api/paralisacao", json={"motivo": "y"}).status_code == 403, "le
 xc = entrar("x@teste.com")
 checar(xc.get("/api/paralisacao").get_json()["motivo"] == "", "vazou o aviso para outra obra")
 checar(app.app.test_client().get("/api/paralisacao").status_code == 401, "sem login abriu o aviso")
+
+# desmarcar volta a esconder do cliente
+ac.post("/api/admin/obra/publica", json={"id": obra, "publica": False})
+checar(c.get("/api/paralisacao").get_json()["dias"] == 0, "obra desmarcada continuou mostrando o alerta ao cliente")
+checar(c.get("/api/paralisacao.pdf").status_code == 403, "obra desmarcada continuou gerando PDF")
 
 if falhas:
     print("FALHOU:\n- " + "\n- ".join(falhas))

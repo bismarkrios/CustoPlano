@@ -897,6 +897,17 @@ def admin_obra_servicos():
     return jsonify(id=obra_id, servicos=banco.definir_servicos(obra_id, [str(x) for x in servicos]))
 
 
+@app.post("/api/admin/obra/publica")
+@so_admin
+def admin_obra_publica():
+    """Obra pública (Lei 14.133): o aviso de paralisação aparece também para o cliente e o PDF público fica liberado."""
+    d = request.get_json(silent=True) or {}
+    obra_id = int(d.get("id") or 0)
+    if not banco.obra(obra_id):
+        return erro("Obra não encontrada.", 404)
+    return jsonify(id=obra_id, publica=banco.definir_publica(obra_id, d.get("publica") is True))
+
+
 @app.post("/api/admin/obra/remover")
 @so_admin
 def admin_obra_remover():
@@ -1658,16 +1669,28 @@ def qualidade_foto(fid):
 # ------------------------------------------------- aviso de obra paralisada
 # Lei 14.133/2021, art. 115, § 6º: obra parada por mais de 1 mês pede aviso público (site oficial e placa),
 # com motivo, responsável e data prevista de reinício. O sistema aponta quando passa de 30 dias sem medição.
+def _eh_equipe() -> bool:
+    u = banco.usuario(session["uid"])
+    return bool(u and u["admin"])
+
+
+# CEO 17/12/2026: em obra privada o alerta é só da Administração (nada de atraso chega ao cliente sem o Bismark);
+# em obra marcada como pública o cliente também vê, e só ela gera o PDF do aviso público.
 @app.get("/api/paralisacao")
 @logado
 def paralisacao_ver():
+    publica, equipe = banco.obra_publica(oid()), _eh_equipe()
+    if not (publica or equipe):
+        return jsonify(dias=0, ultima=None, limite=resumo.DIAS_PARALISADA, publica=False, motivo="", responsavel="", reinicio="")
     dias, ultima = resumo.dias_sem_medicao(oid())
-    return jsonify(dias=dias, ultima=ultima, limite=resumo.DIAS_PARALISADA, **banco.paralisacao(oid()))
+    return jsonify(dias=dias, ultima=ultima, limite=resumo.DIAS_PARALISADA, publica=publica, **banco.paralisacao(oid()))
 
 
 @app.post("/api/paralisacao")
 @logado
 def paralisacao_salvar():
+    if not (banco.obra_publica(oid()) or _eh_equipe()):
+        return erro("Só a equipe Custo Plano registra a paralisação desta obra.", 403)
     d = request.get_json(silent=True) or {}
     motivo, resp, rein = (str(d.get(k) or "").strip() for k in ("motivo", "responsavel", "reinicio"))
     if len(motivo) > 600 or len(resp) > 160:
@@ -1686,6 +1709,8 @@ def paralisacao_salvar():
 def paralisacao_pdf():
     import relatorio
 
+    if not banco.obra_publica(oid()):
+        return erro("O aviso público só sai para obra marcada como pública na Administração.", 403)
     o = banco.obra(oid())
     dias, ultima = resumo.dias_sem_medicao(oid())
     p = banco.paralisacao(oid())
