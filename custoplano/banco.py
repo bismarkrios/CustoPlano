@@ -41,6 +41,15 @@ CREATE TABLE IF NOT EXISTS obras (
     servicos    TEXT NOT NULL DEFAULT 'planejamento,custos,qualidade',  -- serviços contratados, separados por vírgula
     publica     INTEGER NOT NULL DEFAULT 0   -- obra pública (Lei 14.133): só a Administração liga
 );
+CREATE TABLE IF NOT EXISTS pedidos_diagnostico (   -- pedidos do diagnóstico grátis (custoplano.com.br/diagnostico)
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    criado_em   TEXT NOT NULL,
+    nome        TEXT NOT NULL,
+    construtora TEXT NOT NULL,
+    email       TEXT NOT NULL,
+    obra        TEXT NOT NULL,
+    enviado     INTEGER NOT NULL DEFAULT 0   -- 1 quando o e-mail ao contato@ saiu
+);
 CREATE TABLE IF NOT EXISTS acessos (
     usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
     obra_id     INTEGER NOT NULL REFERENCES obras(id) ON DELETE CASCADE,
@@ -539,6 +548,22 @@ def definir_publica(obra_id: int, publica: bool) -> bool:
     with conectar() as con:
         con.execute("UPDATE obras SET publica = ? WHERE id = ?", (1 if publica else 0, obra_id))
     return bool(publica)
+
+
+def salvar_pedido_diagnostico(nome: str, construtora: str, email: str, obra: str) -> int:
+    with conectar() as con:
+        return con.execute("INSERT INTO pedidos_diagnostico (criado_em, nome, construtora, email, obra) VALUES (?, ?, ?, ?, ?)",
+                           (agora(), nome, construtora, email, obra)).lastrowid
+
+
+def pedido_diagnostico_enviado(pid: int) -> None:
+    with conectar() as con:
+        con.execute("UPDATE pedidos_diagnostico SET enviado = 1 WHERE id = ?", (pid,))
+
+
+def pedidos_diagnostico_hoje() -> int:
+    with conectar() as con:
+        return con.execute("SELECT COUNT(*) FROM pedidos_diagnostico WHERE criado_em >= ?", (dt.date.today().isoformat(),)).fetchone()[0]
 
 
 def obra(obra_id: int):

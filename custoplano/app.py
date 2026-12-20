@@ -449,6 +449,63 @@ def _pagina_estatica(arquivo: str) -> Response:
     return r
 
 
+# ------------------------------------------------- diagnóstico grátis de uma obra (Vendas, 20/12/2026)
+# Página sem JavaScript; o formulário pede só nome, construtora, e-mail e obra. O pedido fica guardado no banco
+# e vai por e-mail ao contato@ (os arquivos da obra chegam depois, por e-mail, nunca pelo site).
+CONTATO_EMAIL = os.environ.get("CP_EMAIL_CONTATO", "").strip() or "contato@custoplano.com.br"
+MAX_DIAGNOSTICO_DIA = 30  # trava contra robô: passou disso no dia, o site pede para usar o WhatsApp
+
+
+def _pagina_aviso(titulo: str, texto: str, status: int = 200) -> Response:
+    from html import escape
+
+    corpo = ('<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+             f'<meta name="robots" content="noindex"><title>{escape(titulo)} · Custo Plano</title>'
+             '<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">'
+             '<style>body{margin:0;background:#F2F5F7;color:#2B2E40;font:17px/1.6 "Public Sans",system-ui,sans-serif;padding:28px 16px}'
+             'main{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:18px}h1{color:#282B59;font-size:28px;line-height:1.2;margin:0}'
+             'p{margin:0}a{color:#282B59;font-weight:600}</style></head><body><main>'
+             f'<h1>{escape(titulo)}</h1><p>{escape(texto)}</p>'
+             '<p><a href="/">← Custo Plano Consultoria</a> · WhatsApp (11) 98823-6792</p></main></body></html>')
+    r = Response(corpo, status=status, mimetype="text/html")
+    r.headers["Cache-Control"] = "no-store"
+    r.headers["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src https://fonts.gstatic.com; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+    return r
+
+
+@app.get("/diagnostico")
+def pagina_diagnostico():
+    return _pagina_estatica("diagnostico.html")
+
+
+@app.post("/diagnostico")
+def pedir_diagnostico():
+    f = request.form
+    if (f.get("site") or "").strip():  # campo escondido: só robô preenche
+        return _pagina_aviso("Pedido recebido", "Obrigado. Respondemos por e-mail em breve.")
+    nome, constr, email, obra_ = (str(f.get(k) or "").strip() for k in ("nome", "construtora", "email", "obra"))
+    if not (nome and constr and email and obra_) or len(nome) > 120 or len(constr) > 120 or len(obra_) > 160 or not _email_valido(email):
+        return _pagina_aviso("Faltou algum dado", "Preencha nome, construtora, um e-mail válido e a obra. Volte e tente de novo.", 400)
+    if _bloqueado("diag:" + _ip(), 5) or banco.pedidos_diagnostico_hoje() >= MAX_DIAGNOSTICO_DIA:
+        return _pagina_aviso("Muitos pedidos agora", "Tente de novo mais tarde ou fale com a gente pelo WhatsApp.", 429)
+    TENTATIVAS.setdefault("diag:" + _ip(), []).append(dt.datetime.now().timestamp())
+    pid = banco.salvar_pedido_diagnostico(nome, constr, email, obra_)
+    texto = (f"Novo pedido de diagnóstico grátis pelo site (nº {pid}).\n\nNome: {nome}\nConstrutora: {constr}\nE-mail: {email}\n"
+             f"Obra: {obra_}\n\nPróximo passo: responder pedindo o cronograma (MS Project ou Excel) e o orçado x realizado do ERP. "
+             "Os arquivos ficam só na pasta do diagnóstico dessa construtora.\n\nCusto Plano")
+    try:
+        correio.enviar(CONTATO_EMAIL, f"Diagnóstico grátis: {constr[:60]}", texto)
+        banco.pedido_diagnostico_enviado(pid)
+        print(f"DIAGNOSTICO-PEDIDO: nº {pid} enviado ao contato@.", flush=True)
+    except Exception as e:  # o pedido fica no banco; a equipe vê no log e responde
+        print(f"ALERTA-DIAGNOSTICO: pedido nº {pid} guardado, mas o e-mail não saiu ({type(e).__name__}).", flush=True)
+    return _pagina_aviso("Pedido recebido",
+                         "Obrigado. Respondemos por e-mail pedindo o cronograma e o orçado x realizado da obra. "
+                         "O relatório sai em até 2 dias úteis depois que recebermos os arquivos.")
+
+
 @app.get("/convite")
 def pagina_convite():
     """Convite para conhecer o sistema: o link dos convites de WhatsApp mostra a imagem na prévia (og:image)."""
@@ -481,6 +538,7 @@ ATUALIZADO_EM = {
     "/": "2026-11-25",
     "/manual": "2026-11-08",
     "/privacidade": "2026-11-08",
+    "/diagnostico": "2026-12-20",
     "/artigos": "2026-12-16",
     "/artigos/obra-atrasada-ou-so-parece": "2026-11-25",
     "/artigos/ppc-planejamento-semanal": "2026-11-25",
