@@ -556,7 +556,7 @@ def sitemap():
         f"<url><loc>https://custoplano.com.br{p}</loc>"
         + (f"<lastmod>{ATUALIZADO_EM[p]}</lastmod>" if p in ATUALIZADO_EM else "")
         + "</url>"
-        for p in ("/", "/manual", "/privacidade", "/artigos") + tuple("/artigos/" + n for n in ARTIGOS))
+        for p in ("/", "/manual", "/privacidade", "/diagnostico", "/artigos") + tuple("/artigos/" + n for n in ARTIGOS))
     xml = ('<?xml version="1.0" encoding="UTF-8"?>'
            f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>')
     return Response(xml, mimetype="application/xml")
