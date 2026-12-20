@@ -480,6 +480,20 @@ def pagina_diagnostico():
     return _pagina_estatica("diagnostico.html")
 
 
+ORIGENS_DIAGNOSTICO = ("instagram", "facebook", "linkedin", "email")
+
+
+def _origem_diagnostico() -> str:
+    """De onde veio o pedido (Marketing, aprovado pelo CEO em 20/12/2026): o ?origem= do link do post. A página não tem
+    JavaScript, então vale o campo escondido do formulário ou, se faltar, o endereço de onde o formulário foi enviado."""
+    from urllib.parse import parse_qs, urlparse
+
+    o = (request.form.get("origem") or "").strip().lower()
+    if not o and request.referrer:
+        o = (parse_qs(urlparse(request.referrer).query).get("origem") or [""])[0].strip().lower()
+    return o if o in ORIGENS_DIAGNOSTICO else "direto"
+
+
 @app.post("/diagnostico")
 def pedir_diagnostico():
     f = request.form
@@ -491,9 +505,10 @@ def pedir_diagnostico():
     if _bloqueado("diag:" + _ip(), 5) or banco.pedidos_diagnostico_hoje() >= MAX_DIAGNOSTICO_DIA:
         return _pagina_aviso("Muitos pedidos agora", "Tente de novo mais tarde ou fale com a gente pelo WhatsApp.", 429)
     TENTATIVAS.setdefault("diag:" + _ip(), []).append(dt.datetime.now().timestamp())
-    pid = banco.salvar_pedido_diagnostico(nome, constr, email, obra_)
+    origem = _origem_diagnostico()
+    pid = banco.salvar_pedido_diagnostico(nome, constr, email, obra_, origem)
     texto = (f"Novo pedido de diagnóstico grátis pelo site (nº {pid}).\n\nNome: {nome}\nConstrutora: {constr}\nE-mail: {email}\n"
-             f"Obra: {obra_}\n\nPróximo passo: responder pedindo o cronograma (MS Project ou Excel) e o orçado x realizado do ERP. "
+             f"Obra: {obra_}\nOrigem: {origem}\n\nPróximo passo: responder pedindo o cronograma (MS Project ou Excel) e o orçado x realizado do ERP. "
              "Os arquivos ficam só na pasta do diagnóstico dessa construtora.\n\nCusto Plano")
     try:
         correio.enviar(CONTATO_EMAIL, f"Diagnóstico grátis: {constr[:60]}", texto)
@@ -2014,7 +2029,7 @@ def admin_painel_obras():
             "data_status": r.get("data_status"),
             "dias_sem_medicao": (hoje - dt.date.fromisoformat(r["data_status"])).days if r.get("data_status") else None,
             "real": av and av["real"], "previsto": av and av["previsto"],
-            "indice_custo": custo.get("indice", custo.get("idc")), "ppc": (r.get("ppc") or {}).get("ppc"),
+            "indice_custo": custo.get("indice"), "ppc": (r.get("ppc") or {}).get("ppc"),
             "ncs_abertas": r.get("ncs_abertas", 0), "ncs_vencidas": r.get("ncs_vencidas", 0),
             "alertas": r.get("alertas", []), "faltas": faltas, "aviso_enviado": ultimo[:10] if ultimo else None,
         })

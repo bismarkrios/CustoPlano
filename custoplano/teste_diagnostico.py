@@ -34,9 +34,19 @@ with banco.conectar() as con:
     p = con.execute("SELECT * FROM pedidos_diagnostico").fetchall()
 checar(len(p) == 1 and p[0]["enviado"] == 1 and p[0]["construtora"] == "Construtora Teste", "pedido não guardado")
 
+# origem do pedido: ?origem= do link (pelo endereço de onde veio o formulário); valor fora da lista vira "direto"
+c.post("/diagnostico", data=dict(ok, construtora="Via Insta"), headers={"Referer": "https://custoplano.com.br/diagnostico?origem=instagram"})
+c.post("/diagnostico", data=dict(ok, construtora="Via Lixo"), headers={"Referer": "https://custoplano.com.br/diagnostico?origem=<script>"})
+with banco.conectar() as con:
+    og = {r["construtora"]: r["origem"] for r in con.execute("SELECT construtora, origem FROM pedidos_diagnostico")}
+checar(og.get("Via Insta") == "instagram" and og.get("Via Lixo") == "direto" and og.get("Construtora Teste") == "direto", f"origem errada: {og}")
+checar("Origem: instagram" in enviados[-2][2], "e-mail sem a origem")
+app.TENTATIVAS.clear()
+
 # robô (campo escondido) não gera pedido nem e-mail
+antes = len(enviados)
 c.post("/diagnostico", data=dict(ok, site="http://spam"))
-checar(len(enviados) == 1, "robô gerou e-mail")
+checar(len(enviados) == antes, "robô gerou e-mail")
 
 # dados faltando ou inválidos
 checar(c.post("/diagnostico", data=dict(ok, email="nao-e-email")).status_code == 400, "aceitou e-mail inválido")

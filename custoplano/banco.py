@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS pedidos_diagnostico (   -- pedidos do diagnóstico gr
     construtora TEXT NOT NULL,
     email       TEXT NOT NULL,
     obra        TEXT NOT NULL,
-    enviado     INTEGER NOT NULL DEFAULT 0   -- 1 quando o e-mail ao contato@ saiu
+    enviado     INTEGER NOT NULL DEFAULT 0,  -- 1 quando o e-mail ao contato@ saiu
+    origem      TEXT NOT NULL DEFAULT 'direto'   -- de onde veio: instagram, facebook, linkedin, email ou direto
 );
 CREATE TABLE IF NOT EXISTS acessos (
     usuario_id  INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -173,6 +174,8 @@ def iniciar() -> None:
             con.execute("ALTER TABLE obras ADD COLUMN servicos TEXT NOT NULL DEFAULT 'planejamento,custos,qualidade'")
         if "custos_mes_a_mes" not in cols:  # o cliente escolhe guardar uma cópia do Orçado x Realizado por mês
             con.execute("ALTER TABLE obras ADD COLUMN custos_mes_a_mes INTEGER NOT NULL DEFAULT 0")
+        if "origem" not in {r[1] for r in con.execute("PRAGMA table_info(pedidos_diagnostico)")}:
+            con.execute("ALTER TABLE pedidos_diagnostico ADD COLUMN origem TEXT NOT NULL DEFAULT 'direto'")
         if "publica" not in cols:  # CEO 17/12/2026: aviso de paralisação e PDF público só em obra marcada como pública
             con.execute("ALTER TABLE obras ADD COLUMN publica INTEGER NOT NULL DEFAULT 0")
         # o cronograma de exemplo antigo tinha o nome de uma obra real; troca nas cópias já importadas
@@ -550,10 +553,10 @@ def definir_publica(obra_id: int, publica: bool) -> bool:
     return bool(publica)
 
 
-def salvar_pedido_diagnostico(nome: str, construtora: str, email: str, obra: str) -> int:
+def salvar_pedido_diagnostico(nome: str, construtora: str, email: str, obra: str, origem: str = "direto") -> int:
     with conectar() as con:
-        return con.execute("INSERT INTO pedidos_diagnostico (criado_em, nome, construtora, email, obra) VALUES (?, ?, ?, ?, ?)",
-                           (agora(), nome, construtora, email, obra)).lastrowid
+        return con.execute("INSERT INTO pedidos_diagnostico (criado_em, nome, construtora, email, obra, origem) VALUES (?, ?, ?, ?, ?, ?)",
+                           (agora(), nome, construtora, email, obra, origem)).lastrowid
 
 
 def pedido_diagnostico_enviado(pid: int) -> None:
