@@ -138,7 +138,7 @@ TIPOS = {
               "Gerência de planejamento"),
     "curto": ("RELATÓRIO DE PLANEJAMENTO DE CURTO PRAZO", "pacotes semanais e PPC", "os pacotes semanais e o PPC",
               "Gerência de planejamento"),
-    "custos": ("RELATÓRIO DE CUSTOS", "orçado, agregado e realizado", "os valores orçado, agregado e realizado",
+    "custos": ("RELATÓRIO DE CUSTOS", "orçado e realizado", "os valores orçado e realizado",
                "Gerência de orçamento"),
     "suprimentos": ("RELATÓRIO DE SUPRIMENTOS", "pacotes de compra e prazos", "os pacotes de compra e os prazos de cada um",
                     "Gerência de orçamento"),
@@ -380,7 +380,6 @@ def gerar(p: Projeto | None, atual: dict, anterior: dict, data_status: dt.dateti
         real, prev, ant = round(p.pct(tot, "r"), 1), round(p.pct(tot, "p"), 1), round(p.pct(tot, "b"), 1)
         desv = round(real - prev, 1)
     T = (custos or {}).get("totais") or {}
-    idc, idp = T.get("idc"), T.get("idp")
     # com a planilha Orçado x Realizado, ela é a informação de custo entregue ao cliente (padrão do Bismark, 25/10/2026)
     CT = ((custos or {}).get("controle") or {}).get("total")
     sem_real = bool(custos and custos.get("sem_realizado"))  # sem lançamento real: o CR não existe, não é zero
@@ -461,9 +460,11 @@ def gerar(p: Projeto | None, atual: dict, anterior: dict, data_status: dt.dateti
                          f"R$ {rs(abs(dv))} {'acima' if dv < 0 else 'abaixo'} do orçamento atualizado de R$ {rs(CT['oatu'])}")
                       + f"; já foram contratados R$ {rs(CT['contratado'])} e incorridos R$ {rs(CT['incorrido'])}.")
     elif tipo in ("consolidado", "custos") and VC:
-        if idc is not None:
-            frases.append(f"{'No custo, o' if cons else 'O'} índice de desempenho de custo (IDC) é {_br(idc, 2)}"
-                          + (f" e o índice de desempenho de prazo (IDP) é {_br(idp, 2)}." if idp is not None else "."))
+        if custos and not sem_real and T.get("bac"):
+            nb = lambda v: brl(v).replace(" ", "\u00a0")  # noqa: E731  (valor sem quebra de linha)
+            frases.append(f"{'No custo, já' if cons else 'Já'} foram gastos {nb(T['cr'])}, "
+                          f"{_br(T['cr'] / T['bac'] * 100)}% do orçamento de {nb(T['bac'])}; "
+                          f"o saldo do orçamento é de {nb(T['bac'] - T['cr'])}.")
         elif custos:
             frases.append("O orçamento está importado, mas ainda não há custo realizado lançado.")
     if tipo == "suprimentos" and sup:
@@ -487,7 +488,7 @@ def gerar(p: Projeto | None, atual: dict, anterior: dict, data_status: dt.dateti
               "medicao": "medição; avanço físico; cronograma; prazo.",
               "plano": "plano de ataque; pavimentos; sequência executiva; prazo.",
               "curto": "planejamento de curto prazo; PPC; causas de não cumprimento.",
-              "custos": "custo; orçado x realizado; contratado; incorrido; estimativa no término." if CT else "custo; orçamento; valor agregado; IDC; IDP.",
+              "custos": "custo; orçado x realizado; contratado; incorrido; estimativa no término." if CT else "custo; orçamento; orçado x realizado; saldo do orçamento.",
               "suprimentos": "suprimentos; compras; prazo de fornecedor.",
               "qualidade": "qualidade; inspeção; não conformidade.",
               "inspecoes": "qualidade; inspeção; ficha de verificação de serviço.",
@@ -755,44 +756,40 @@ def gerar(p: Projeto | None, atual: dict, anterior: dict, data_status: dt.dateti
                    direita=(4,) if torres else (3,)))
 
     def sec_custo_totais():
-        txt("O custo é acompanhado pela análise de valor agregado. O valor planejado (VP) é o custo orçado do "
-            "trabalho previsto até a data de status; o valor agregado (VA) é o custo orçado do trabalho executado; "
-            "o custo realizado (CR) é o que foi efetivamente gasto. O índice de desempenho de custo (IDC) é a razão "
-            "entre o VA e o CR: abaixo de 1,00, a obra gasta mais do que o orçado para o que já executou. O índice de "
-            "desempenho de prazo (IDP) é a razão entre o VA e o VP: abaixo de 1,00, a obra executou menos do que o "
-            f"planejado. A {prox()} apresenta os totais.")
+        txt("O custo é acompanhado pela comparação entre o orçado e o realizado. O custo realizado (CR) é o que "
+            "foi efetivamente gasto; o saldo do orçamento é a diferença entre o orçamento e o CR. Para o controle "
+            "completo, com contratado, incorrido e estimativa no término, importe a planilha Orçado x Realizado do "
+            f"ERP na tela Custos. A {prox()} apresenta os totais.")
         bdi = "BDI não informado" if abs((T.get("venda") or 0) - (T.get("bac") or 0)) < 0.5 else f"com BDI: {brl(T['venda'])}"
         linhas = [["Orçamento (custo direto)", brl(T["bac"]), bdi],
-                  ["Valor planejado (VP)", brl(T["vp"]), "previsto até a data de status"],
-                  ["Valor agregado (VA)", brl(T["va"]), "orçado do trabalho executado"],
                   ["Custo realizado (CR)", "-", "sem lançamentos reais (nada é estimado)"] if sem_real else
                   ["Custo realizado (CR)", brl(T["cr"]), f"{_br(T['cr'] / T['bac'] * 100 if T['bac'] else 0)}% do orçamento"],
-                  ["IDC", Pa(f"<font color='{cor_desv(idc or 1, 0.98)}'><b>{'-' if idc is None else _br(idc, 2)}</b></font>", "tr"),
-                   ("sem lançamentos reais" if sem_real else "sem custo lançado") if idc is None else "VA / CR"],
-                  ["IDP", "-" if idp is None else _br(idp, 2), "VA / VP"],
-                  ["Estimativa no término", brl(T.get("eac")), "" if T.get("vac") is None else f"variação no término: {brl(T['vac'])}"]]
+                  ["Saldo do orçamento", "-" if sem_real else
+                   Pa(f"<font color='{cor_desv(T['bac'] - T['cr'], -0.5)}'><b>{brl(T['bac'] - T['cr'])}</b></font>", "tr"),
+                   "sem lançamentos reais" if sem_real else "orçamento − CR"]]
         add(tabela("Indicadores de custo", ["Indicador", "Valor", "Observação"], linhas, [5.2 * cm, 3.6 * cm, W - 8.8 * cm],
                    direita=(1,)))
 
     def sec_custo_etapas(nome_secao=None):
         """Custo por etapa em reais inteiros, em retrato com letra de 8 pt para os valores caberem numa linha."""
         vc = lambda v: "0" if abs(v) < 0.5 else ("-" if v < 0 else "+") + rs(abs(v))  # noqa: E731
+        pc = lambda cr, o: "-" if sem_real or not o else _br(cr / o * 100)  # noqa: E731
         linhas = []
         for e in custos["etapas"]:
-            cv = e["va"] - e["cr"]
-            linhas.append([e["codigo"], Pa(esc(e["nome"])), rs(e["orcado"]), rs(e["vp"]), rs(e["va"]), "-" if sem_real else rs(e["cr"]),
-                           "-" if sem_real else Pa(f"<font color='{cor_desv(cv, -0.5)}'>{vc(cv)}</font>", "tr8"),
-                           "-" if e["idc"] is None else _br(e["idc"], 2)])
-        cvt = T["va"] - T["cr"]
-        linhas.append(["", Pa("<b>Total</b>", "t8"), rs(T["bac"]), rs(T["vp"]), rs(T["va"]), "-" if sem_real else rs(T["cr"]),
-                       "-" if sem_real else Pa(f"<b>{vc(cvt)}</b>", "tr8"), "-" if idc is None else _br(idc, 2)])
+            sd = e["orcado"] - e["cr"]
+            linhas.append([e["codigo"], Pa(esc(e["nome"])), rs(e["orcado"]), "-" if sem_real else rs(e["cr"]),
+                           pc(e["cr"], e["orcado"]),
+                           "-" if sem_real else Pa(f"<font color='{cor_desv(sd, -0.5)}'>{vc(sd)}</font>", "tr8")])
+        sdt = T["bac"] - T["cr"]
+        linhas.append(["", Pa("<b>Total</b>", "t8"), rs(T["bac"]), "-" if sem_real else rs(T["cr"]), pc(T["cr"], T["bac"]),
+                       "-" if sem_real else Pa(f"<b>{vc(sdt)}</b>", "tr8")])
         if nome_secao:
             secao(nome_secao)
-        txt(f"A {prox()} mostra o custo por etapa, em reais. A coluna VC (VA − CR) é a variação de custo: "
-            "negativa quando o gasto supera o orçado do que foi executado.")
-        add(tabela("Custo por etapa (R$)", ["Cód.", "Etapa", "Orçado", "VP", "VA", "CR", "VC (VA − CR)", "IDC"], linhas,
-                   [1.2 * cm, W - 1.2 * cm - 6 * 1.75 * cm - 1.1 * cm, *[1.75 * cm] * 6, 1.1 * cm],
-                   direita=(2, 3, 4, 5, 6, 7), total=True, corpo="8"))
+        txt(f"A {prox()} mostra o custo por etapa, em reais. O saldo é o orçado menos o realizado: "
+            "negativo quando o gasto já passou do orçado da etapa.")
+        add(tabela("Custo por etapa (R$)", ["Cód.", "Etapa", "Orçado", "Realizado", "% do orçado", "Saldo"], linhas,
+                   [1.2 * cm, W - 1.2 * cm - 4 * 2.2 * cm, *[2.2 * cm] * 4],
+                   direita=(2, 3, 4, 5), total=True, corpo="8"))
 
     def sec_custo_controle(nome_secao=None):
         """Orçado x Realizado por serviço (planilha de controle da Engenharia), em retrato e em reais inteiros: as colunas
@@ -1205,20 +1202,17 @@ def gerar(p: Projeto | None, atual: dict, anterior: dict, data_status: dt.dateti
             itens.append(f"<b>A contratar:</b> R$ {rs(CT['a_contratar'])} ainda são premissa do gerente de orçamento; "
                          "fechar essas contratações para transformar a estimativa em valor contratado")
     elif VC and tipo in ("consolidado", "custos"):
-        if idc is not None:
-            if idc < 0.98:
-                itens.append(f"<b>Custo:</b> IDC de {_br(idc, 2)}, ou seja, a obra gasta mais do que o orçado para o que executou; "
-                             "conferir os lançamentos de custo realizado e as etapas com maior variação de custo")
+        if custos and not sem_real and T.get("bac"):
+            sd = T["bac"] - T["cr"]
+            if sd < -0.5:
+                itens.append(f"<b>Custo:</b> o realizado já passou o orçamento em {brl(-sd).replace(' ', chr(160))}; "
+                             "conferir os lançamentos e as etapas com saldo negativo")
             else:
-                itens.append(f"<b>Custo:</b> IDC de {_br(idc, 2)}, dentro do orçado para o que foi executado")
-            if T.get("vac") is not None and T["vac"] < -0.5 and tipo == "custos":
-                itens.append(f"<b>Estimativa no término:</b> {brl(T.get('eac'))}, {brl(-T['vac'])} acima do orçamento; "
-                             "revisar as etapas com maior variação e negociar as contratações ainda pendentes")
-            if idp is not None and idp < 0.98 and tipo == "custos":
-                itens.append(f"<b>Valor agregado:</b> IDP de {_br(idp, 2)}, ou seja, a obra executou menos do que o planejado "
-                             "para a data de status; recuperar o ritmo das frentes atrasadas")
+                itens.append(f"<b>Custo:</b> {_br(T['cr'] / T['bac'] * 100)}% do orçamento já gasto, saldo de {brl(sd).replace(' ', chr(160))}")
+            itens.append("<b>Controle de custo:</b> importar a planilha Orçado x Realizado do ERP na tela Custos para "
+                         "acompanhar contratado, incorrido e estimativa no término")
         elif custos:
-            itens.append("<b>Custo:</b> ainda não há custo realizado; lançá-lo na tela Custos para que o IDC seja calculado")
+            itens.append("<b>Custo:</b> ainda não há custo realizado; importar a planilha Orçado x Realizado do ERP na tela Custos")
     if tipo == "suprimentos" and sup:
         late = [x for x in sup if x["grupo"] == "late"]
         week = [x for x in sup if x["grupo"] == "week"]
