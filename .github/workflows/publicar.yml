@@ -155,7 +155,7 @@ jobs:
           CP_COPIAS_AUTO: "0"
         run: mkdir -p "$RUNNER_TEMP/obra-parada" && python teste_aviso_obra_parada.py
 
-      - name: Testar a carteira do cliente (Suas obras: só as obras liberadas e só os serviços contratados)
+      - name: Testar a carteira do cliente (Suas obras, só as obras liberadas e só os serviços contratados)
         env:
           CP_BANCO: ${{ runner.temp }}/carteira/teste.db
           CP_SECRET: teste
