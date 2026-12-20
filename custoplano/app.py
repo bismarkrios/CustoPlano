@@ -1957,6 +1957,38 @@ def avanco_atual(obra_id: int) -> dict | None:
     return {"real": round(p.pct(A["total"], "r"), 2), "previsto": round(p.pct(A["total"], "p"), 2)}
 
 
+@app.get("/api/minhas-obras")
+@so_logado
+def minhas_obras():
+    """Carteira do cliente (Bismark, 20/12/2026): as obras liberadas para esta pessoa lado a lado, cada uma só com
+    os números dos serviços contratados e os mesmos que ela já vê no Painel da obra. Sem avisos internos da equipe."""
+    hoje = dt.date.today()
+    saida = []
+    for o in banco.obras_do_usuario(session["uid"]):
+        sv, oid_ = o["servicos"], o["id"]
+        item = {"id": oid_, "obra": o["nome"], "empresa": o["empresa"], "papel": o["papel"], "servicos": sv}
+        ind = resumo.indicadores_obra(oid_, hoje)
+        if "planejamento" in sv or "custos" in sv:
+            try:
+                av = avanco_atual(oid_)
+            except Exception:  # noqa: BLE001 - uma obra com problema não derruba a carteira
+                av = None
+            _, ultima = resumo.dias_sem_medicao(oid_, hoje)
+            item.update(real=av and av["real"], previsto=av and av["previsto"], ultima_medicao=ultima)
+        if "planejamento" in sv:
+            item["ppc"] = (ind.get("ppc") or {}).get("ppc")
+        if "custos" in sv:
+            try:
+                c = resumo._custo(analise_custos(oid_))
+            except Exception:  # noqa: BLE001
+                c = {}
+            item["indice_custo"] = c.get("indice")  # só do Orçado x Realizado do ERP, nunca valor agregado
+        if "qualidade" in sv:
+            item.update(ncs_abertas=ind["ncs_abertas"], ncs_vencidas=ind["ncs_vencidas"])
+        saida.append(item)
+    return jsonify(obras=saida)
+
+
 @app.get("/api/admin/painel-obras")
 @so_admin
 def admin_painel_obras():

@@ -785,6 +785,7 @@ html[data-theme="light"] #app{--ink:#002455;--accent:#002455;--muted:#4a5a72;--l
 .adm-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px;display:flex;flex-direction:column;gap:14px}
 .adm-card h2{font-size:22px;margin:0}
 .pob-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+.hub-cart{display:flex;flex-direction:column;gap:12px}.hub-cart h2{font-size:20px;margin:0}.hub-cart .pob-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}.hub-cart .pob-k{grid-template-columns:repeat(auto-fit,minmax(110px,1fr))}
 .pob{display:flex;flex-direction:column;gap:8px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;font:inherit;color:var(--ink);cursor:pointer}
 .pob:hover{border-color:var(--blue)}.pob:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 .pob-top{display:flex;justify-content:space-between;gap:8px;align-items:center}.pob-top b{font:700 18px var(--display)}
@@ -1571,6 +1572,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     <main class="hub-main wrap">
       <div class="hub-ola"><p class="eyebrow" id="hubData">Área do cliente</p><h2 class="h1" id="hubOla">Olá!</h2><p><span class="so-site">Por onde você quer começar hoje?</span><span class="so-app">A medição da sua obra está a um toque.</span></p></div>
       <div id="hubConta" class="hub-conta"></div>
+      <section id="hubCarteira" class="hub-cart" aria-labelledby="hubCartT" hidden></section>
       <div class="hub-grid">
         <a class="hub-card" href="#sistema">
           <span class="hub-ic"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 20h5v-5h5v-5h5V5h3"></path><path d="M3 20V4"></path></svg></span>
@@ -1741,7 +1743,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
   function show(view) {
     site.hidden = view !== 'site'; login.hidden = view !== 'login'; app.hidden = view !== 'app'; hub.hidden = view !== 'hub';
     admV.hidden = view !== 'adm'; senhaV.hidden = view !== 'senha';
-    if (view === 'hub') { document.getElementById('hubUser').textContent = user || ''; saudarHub(); renderHub(); }
+    if (view === 'hub') { document.getElementById('hubUser').textContent = user || ''; saudarHub(); CART = null; renderHub(); }
     if (view === 'login') saudarLogin();
   }
   function route() {
@@ -5181,6 +5183,41 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
       return api('/api/obra/abrir', { id: id }).then(function (c) { CONTA = c; limparObra(); loadPrj(); if (depois) depois(); else renderHub(); }, function (e) { alert(e.message); renderHub(); });
     });
   }
+  // Suas obras (carteira do cliente): com mais de uma obra liberada, todas lado a lado, só com os serviços contratados
+  var CART = null;
+  function renderCarteira(ob) {
+    var sec = document.getElementById('hubCarteira');
+    if (ob.length < 2 || ehDemo()) { sec.hidden = true; sec.innerHTML = ''; return; }
+    sec.hidden = false;
+    var titulo = '<h2 id="hubCartT">Suas obras</h2>';
+    if (!CART) {
+      sec.innerHTML = titulo + '<p class="note" style="margin:0">Carregando as obras…</p>';
+      api('/api/minhas-obras').then(function (d) { CART = d.obras; if (!document.getElementById('hub').hidden) renderCarteira(CONTA.obras || []); },
+        function (err) { sec.innerHTML = titulo + '<p class="note" style="margin:0">' + esc(err.message) + '</p>'; });
+      return;
+    }
+    var p2 = function (v) { return v == null ? '—' : fmt2(v) + '%'; };
+    var umaEmp = CART.every(function (o) { return (o.empresa || '') === (CART[0].empresa || ''); });
+    sec.innerHTML = titulo + '<p style="margin:0;color:var(--muted)">Os números de hoje de cada obra, com os serviços contratados. Toque numa obra para abrir.</p>' +
+      '<div class="pob-grid">' + CART.map(function (o) {
+        var sv = o.servicos || [], tem = function (x) { return sv.indexOf(x) >= 0; }, k = [];
+        var dif = o.real != null && o.previsto != null ? o.real - o.previsto : null;
+        var difTxt = dif == null ? '' : ' · <span style="white-space:nowrap;color:' + (dif < 0 ? 'var(--s5)' : 'var(--s3)') + '">' + fmt2(Math.abs(dif)) + ' p.p. ' + (dif < 0 ? 'atrasado' : 'adiantado') + '</span>';
+        if ('ultima_medicao' in o) k.push('<span><b>' + (o.ultima_medicao ? isoBr(o.ultima_medicao) : '—') + '</b>última medição</span>');
+        if (tem('custos')) k.push('<span><b' + (o.indice_custo > 1 ? ' style="color:var(--s5)"' : '') + '>' + (o.indice_custo == null ? '—' : fmt2(o.indice_custo)) + '</b>' + (o.indice_custo == null ? 'custo não importado' : 'índice de custo') + '</span>');
+        if (tem('planejamento')) k.push('<span><b>' + (o.ppc == null ? '—' : fmt2(o.ppc) + '%') + '</b>PPC da semana</span>');
+        if (tem('qualidade')) k.push('<span><b>' + o.ncs_abertas + '</b>NC abertas' + (o.ncs_vencidas ? ' (' + o.ncs_vencidas + ' vencida' + (o.ncs_vencidas > 1 ? 's' : '') + ')' : '') + '</span>');
+        return '<button type="button" class="pob" data-cart="' + o.id + '"' + (CONTA.obra && CONTA.obra.id === o.id ? ' aria-current="true"' : '') + '>' +
+          '<span class="pob-top"><b>' + esc(o.obra) + '</b>' + (o.empresa && !umaEmp ? '<span class="chip c-muted">' + esc(o.empresa) + '</span>' : '') + '</span>' +
+          ('real' in o ? (o.real != null ? '<span class="pob-bar" aria-hidden="true"><i style="width:' + Math.min(100, o.real) + '%"></i><em style="left:' + Math.min(100, o.previsto || 0) + '%"></em></span>' +
+            '<span class="pob-txt"><b>' + p2(o.real) + '</b> real · ' + p2(o.previsto) + ' previsto' + difTxt + '</span>' : '<span class="pob-txt">Cronograma ainda não importado</span>') : '') +
+          '<span class="pob-k">' + k.join('') + '</span></button>';
+      }).join('') + '</div>';
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-cart]'); if (!b) return;
+    trocarObra(+b.getAttribute('data-cart'), function () { location.hash = '#sistema'; });
+  });
   function renderHub() {
     var box = document.getElementById('hubConta'), sen = document.getElementById('hubSenha');
     if (!API || !CONTA) { box.innerHTML = ''; sen.innerHTML = ''; return; }
@@ -5196,6 +5233,7 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
     }
     if (CONTA.admin) h += '<a class="btn btn-primary btn-sm" href="#admin" style="text-decoration:none">Administração: obras, pessoas e cópias</a>';
     box.innerHTML = h;
+    renderCarteira(ob);
     var sel = document.getElementById('hubObraSel');
     if (sel) sel.addEventListener('change', function () { trocarObra(+sel.value); });
     Array.prototype.forEach.call(document.querySelectorAll('#hub .hub-card'), function (a) {
