@@ -142,7 +142,6 @@ def semear(uid: int, hoje: dt.date | None = None) -> None:
     xml = _xml(tarefas, hoje)
     p = Projeto(xml, ARQUIVO)
     folhas = [t for t in tarefas if not t["resumo"]]
-    porid = {t["uid"]: t for t in tarefas}
 
     banco.remover_cronograma(uid)
     banco.remover_custos(uid)

@@ -1392,8 +1392,7 @@ def aviso_paralisacao_pdf(obra: str, empresa: str, dias: int, ultima: str | None
 
     NAVY, LINE, GROUND, MUTED = colors.HexColor("#002455"), colors.HexColor("#B8C2CC"), colors.HexColor("#ECF0F1"), colors.HexColor("#555555")
     st = lambda n, **k: ParagraphStyle(n, **{"fontName": "Helvetica", "fontSize": 11, "leading": 16, "textColor": NAVY, **k})  # noqa: E731
-    h1, t, tb, sm = st("h1", fontName="Helvetica-Bold", fontSize=18, leading=23), st("t"), st("tb", fontName="Helvetica-Bold"), \
-        st("sm", fontSize=8.5, leading=11, textColor=MUTED)
+    h1, t, sm = st("h1", fontName="Helvetica-Bold", fontSize=18, leading=23), st("t"), st("sm", fontSize=8.5, leading=11, textColor=MUTED)
     esc = lambda s: (s or "").replace("&", "&amp;").replace("<", "&lt;")  # noqa: E731
     br = lambda s: f"{s[8:10]}/{s[5:7]}/{s[:4]}" if s else ""  # noqa: E731
     falta = "<font color='#8E1616'>a preencher</font>"

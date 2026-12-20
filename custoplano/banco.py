@@ -857,11 +857,6 @@ def controle_do_mes(obra_id: int, mes: str) -> dict | None:
     return dict(json.loads(r["dados"]), arquivo=r["arquivo"], atualizado_em=r["importado_em"], mes=mes) if r else None
 
 
-def remover_mes_controle(obra_id: int, mes: str) -> None:
-    with conectar() as con:
-        con.execute("DELETE FROM controle_custos_meses WHERE usuario_id = ? AND mes = ?", (obra_id, mes))
-
-
 def remover_controle_custos(usuario_id: int) -> None:
     with conectar() as con:
         con.execute("DELETE FROM controle_custos WHERE usuario_id = ?", (usuario_id,))

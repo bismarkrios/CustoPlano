@@ -2918,7 +2918,6 @@ button.chip[data-adm^="serv:"]{border:0;cursor:pointer;font:inherit;display:inli
   function nomeT(t) { return (t.parent && t.parent.parent ? t.parent.name + ' › ' : '') + t.name; }
   function folhas() { return P.tasks.filter(function (t) { return !t.children.length; }); }
   function fimLB(t) { return t.bFinish != null ? t.bFinish : t.finish; }
-  function iniLB(t) { return t.bStart != null ? t.bStart : t.start; }
   function semPrj(tit) {
     return '<section class="card" style="display:flex;flex-direction:column;gap:12px"><b>Nenhum cronograma importado</b><p style="color:var(--muted);font-size:14px">' + tit + '</p>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn btn-primary" data-a="nav:prj">Importar na tela Project</button></div></section>';
